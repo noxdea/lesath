@@ -205,6 +205,14 @@ RSpec.describe Lesath do
     expect { text.call("<text:tab>b</text:tab>") }.to raise_error(Lesath::UnsupportedFeature)
   end
 
+  it "reads numbers with a bare decimal point on every supported Ruby" do
+    values = {"5." => 5.0, "-1.e3" => -1000.0, ".5" => 0.5, "1.25" => 1.25}.map do |text, expected|
+      book = rewrite(:xlsx, "xl/worksheets/sheet1.xml", Lesath::Workbook.new.add_sheet("S").set("S", 1, 1, 7)) { |xml| xml.sub("<v>7<", "<v>#{text}<") }
+      [book.cell("S", 1, 1).value, expected]
+    end
+    expect(values.map(&:first)).to eq(values.map(&:last))
+  end
+
   it "reads the same content whichever namespace prefixes a package uses" do
     formulas = Lesath::Workbook.new.add_sheet("S").set("S", 1, 1, 5, formula: "=2+3")
     prefixed = rewrite(:xlsx, "xl/worksheets/sheet1.xml", formulas) { |xml| xml.gsub(/<(\/?)(?=[a-z])/, '<\\1x:').sub("xmlns=", "xmlns:x=") }

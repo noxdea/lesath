@@ -18,6 +18,8 @@
   export and decoded on import, as Excel does.
 - Cells and formulas in packages that use other namespace prefixes are read
   instead of being dropped or reported as missing.
+- XLSX numbers such as `5.` are read on Ruby 3.2 and 3.3 instead of raising
+  `ArgumentError`.
 - Parts whose bytes do not match their ZIP checksum are rejected.
 - Directory entries and empty parts raise `Lesath::InvalidPackage`.
 - Undefined entities, characters that XML forbids, and missing content types

@@ -159,7 +159,7 @@ module Lesath
 
     def number(text)
       raise InvalidPackage, "invalid number" unless text&.match?(/\A[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\z/)
-      value = text.match?(/\A[+-]?\d+\z/) ? Integer(text, 10) : Float(text)
+      value = text.match?(/\A[+-]?\d+\z/) ? Integer(text, 10) : Float(text.sub(/\.(?!\d)/, "")) # Float("5.") fails before Ruby 3.4.
       raise InvalidPackage, "non-finite number" unless value.finite?
       value
     end
