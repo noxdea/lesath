@@ -6,11 +6,11 @@ permalink: /docs/
 ---
 
 Lesath reads and writes a strict subset of XLSX and ODS workbooks. It preserves
-supported cells and rejects features it cannot preserve. Use it for controlled
+supported content and rejects features it cannot preserve. Use it for controlled
 spreadsheet interchange where unsupported content must produce an error.
 
-General Excel and LibreOffice files often contain styles or metadata outside
-this subset. Check [compatibility and limits](compatibility.html) before using
+XLSX workbooks keep their formatting when you edit and save them. Workbooks with
+drawings, comments, or tables, and formatted ODS files, are rejected. Check [compatibility and limits](compatibility.html) before using
 Lesath with existing files.
 
 **On this page**
@@ -76,7 +76,7 @@ copy = Lesath.read("sales.ods")
 copy.cell("Sales", 2, 2).value # => 12.5
 ```
 
-You can also read a supported XLSX file and save its scalar cells as ODS:
+You can also read an XLSX file without formatting and save its scalar cells as ODS:
 
 ```ruby
 book = Lesath.read("sales.xlsx")

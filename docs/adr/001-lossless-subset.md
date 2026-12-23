@@ -52,6 +52,22 @@ map only representable values and explicitly reject Rukbat formatting,
 comments, named ranges and metadata until those are implemented here. It
 must not silently discard them.
 
+## Amendment, 2026-12-24: keep XLSX formatting without interpreting it
+
+Files that Excel saves always have styles, a theme, shared strings, and document
+properties, so the initial subset rejected all of them. The rule stays the same:
+content is either written back or rejected. What surrounds the cells of a sheet
+is now kept as markup, cells keep their style index, and parts that no edit can
+invalidate are copied byte for byte. Parts that depend on the cells, such as
+tables, charts, and pivot tables, are still rejected, because an edit would make
+them wrong. ODS export rejects a workbook that has formatting.
+
+The change was checked with the 352 `.xlsx` samples of Apache POI. None could be
+read before; 164 can be now, and the rest raise a `Lesath::Error`. openpyxl reads
+the same values, styles, sizes, merged cells, conditional formats, and links from
+the original and the rewritten file, except that a cell with an empty shared
+string becomes an empty string.
+
 ## Standards
 
 - [ECMA-376, Office Open XML](https://ecma-international.org/publications-and-standards/standards/ecma-376/) — SpreadsheetML and Open Packaging Conventions.

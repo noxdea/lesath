@@ -315,4 +315,139 @@ RSpec.describe Lesath do
       expect(Lesath.read(path).cell("S", 1, 1).value).to eq("safe")
     end
   end
+
+  describe "XLSX files that Excel saved" do
+    main = Lesath::XLSX::MAIN
+    rel = Lesath::XLSX::DOC_REL
+    spreadsheet = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    declaration = %(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n)
+
+    let(:parts) do
+      {
+        "[Content_Types].xml" => %(#{declaration}<Types xmlns="#{Lesath::XLSX::TYPES}"><Default Extension="bin" ContentType="#{spreadsheet}.printerSettings"/><Default Extension="rels" ContentType="#{Lesath::XLSX::RELS_TYPE}"/><Default Extension="xml" ContentType="application/xml"/>) +
+          { "xl/workbook.xml" => "#{spreadsheet}.sheet.main+xml", "xl/worksheets/sheet1.xml" => "#{spreadsheet}.worksheet+xml", "xl/worksheets/sheet2.xml" => "#{spreadsheet}.worksheet+xml",
+            "xl/theme/theme1.xml" => "application/vnd.openxmlformats-officedocument.theme+xml", "xl/styles.xml" => "#{spreadsheet}.styles+xml", "xl/sharedStrings.xml" => "#{spreadsheet}.sharedStrings+xml",
+            "xl/calcChain.xml" => "#{spreadsheet}.calcChain+xml", "docProps/core.xml" => "application/vnd.openxmlformats-package.core-properties+xml" }.map { |part, type| %(<Override PartName="/#{part}" ContentType="#{type}"/>) }.join + "</Types>",
+        "_rels/.rels" => relationships(["rId2", "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", "docProps/core.xml"], ["rId1", "#{rel}/officeDocument", "xl/workbook.xml"]),
+        "xl/_rels/workbook.xml.rels" => relationships(["rId3", "#{rel}/theme", "theme/theme1.xml"], ["rId2", "#{rel}/worksheet", "worksheets/sheet2.xml"], ["rId1", "#{rel}/worksheet", "/xl/worksheets/sheet1.xml"],
+                                                      ["rId6", "#{rel}/calcChain", "calcChain.xml"], ["rId5", "#{rel}/sharedStrings", "sharedStrings.xml"], ["rId4", "#{rel}/styles", "styles.xml"]),
+        "docProps/core.xml" => %(#{declaration}<cp:coreProperties xmlns:cp="urn:cp"><cp:lastModifiedBy>Amy</cp:lastModifiedBy></cp:coreProperties>),
+        "xl/theme/theme1.xml" => %(#{declaration}<a:theme xmlns:a="urn:a" name="Office"/>),
+        "xl/calcChain.xml" => %(<calcChain xmlns="#{main}"><c r="C2" i="1"/></calcChain>),
+        "xl/styles.xml" => %(<styleSheet xmlns="#{main}"><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/></numFmts><fonts count="1"><font><b/></font></fonts><cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/><xf numFmtId="164"/><xf numFmtId="31"/></cellXfs></styleSheet>),
+        "xl/sharedStrings.xml" => %(<sst xmlns="#{main}" count="4" uniqueCount="4"><si><t>Date</t></si><si><t>two  spaces</t><phoneticPr fontId="1"/></si><si><r><rPr><b/></rPr><t xml:space="preserve">bold </t></r><r><t>&amp; plain</t></r></si><si><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></si></sst>),
+        "xl/workbook.xml" => %(<workbook xmlns="#{main}" xmlns:r="#{rel}" xmlns:mc="urn:mc" xmlns:x15="urn:x15" mc:Ignorable="x15"><fileVersion appName="xl"/><workbookPr date1904="1"/><bookViews><workbookView activeTab="1"/></bookViews><sheets><sheet name="Data" sheetId="1" r:id="rId1"/><sheet name="Notes" sheetId="7" state="hidden" r:id="rId2"/></sheets><definedNames><definedName name="rate">Data!$B$2</definedName></definedNames><calcPr calcId="191029"/><extLst><ext uri="{1}" xmlns:x15="urn:x15"><x15:thing/></ext></extLst></workbook>),
+        "xl/worksheets/sheet1.xml" => %(<worksheet xmlns="#{main}" xmlns:r="#{rel}" xmlns:mc="urn:mc" xmlns:x14ac="urn:x14ac" mc:Ignorable="x14ac"><dimension ref="A1:D4"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15" x14ac:dyDescent="0.25"/><cols><col min="1" max="1" width="24.5" customWidth="1"/></cols>
+          <sheetData><row r="1" spans="1:4" ht="30" customHeight="1" x14ac:dyDescent="0.25"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c></row>
+          <row r="2"><c r="A2" s="1"><v>45000</v></c><c r="B2" s="2"><v>45001.5</v></c><c r="C2"><f t="shared" ref="C2:C4" si="0">$B2+A$1&amp;"B2"</f><v>1</v></c><c r="D2" s="3"/></row>
+          <row r="3"><c r="C3"><f t="shared" si="0"/><v>2</v></c><c r="D3"><f ca="1">TODAY()</f><v>3</v></c></row><row r="4" hidden="1"/><row r="5"><c r="C5" t="e"><f>1/0</f><v>#DIV/0!</v></c></row></sheetData>
+          <mergeCells count="1"><mergeCell ref="A6:B7"/></mergeCells><hyperlinks><hyperlink ref="A1" r:id="rId2"/></hyperlinks><pageSetup orientation="landscape" r:id="rId1"/></worksheet>),
+        "xl/worksheets/sheet2.xml" => %(<worksheet xmlns="#{main}"><sheetData/></worksheet>),
+        "xl/worksheets/_rels/sheet1.xml.rels" => relationships(["rId1", "#{rel}/printerSettings", "../printerSettings/printerSettings1.bin"], ["rId2", "#{rel}/hyperlink", "https://example.com/a?b&amp;c", "External"]),
+        "xl/printerSettings/printerSettings1.bin" => "\x00\xFFprinter".b
+      }
+    end
+
+    def relationships(*entries)
+      list = entries.map { |id, type, target, mode| %(<Relationship Id="#{id}" Type="#{type}" Target="#{target}"#{%( TargetMode="#{mode}") if mode}/>) }
+      %(<Relationships xmlns="#{Lesath::XLSX::PKG_REL}">#{list.join}</Relationships>)
+    end
+
+    def open_parts(parts)
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "book.xlsx")
+        Lesath::Package.write(parts, path)
+        yield Lesath.read(path), dir
+      end
+    end
+
+    def saved(parts)
+      open_parts(parts) do |book, dir|
+        yield book if block_given?
+        path = File.join(dir, "saved.xlsx")
+        Lesath.write(book, path)
+        [Lesath::Package.read(path).transform_values { |bytes| bytes.dup.force_encoding("UTF-8") }, Lesath.read(path)]
+      end
+    end
+
+    it "reads cells, shared formulas, errors, and number formats" do
+      open_parts(parts) do |book|
+        expect(book.sheet_names).to eq(%w[Data Notes])
+        expect((1..4).map { |column| book.cell("Data", 1, column).value }).to eq(["Date", "two  spaces", "bold & plain", "東京"])
+        expect([2, 3, 5].map { |row| book.cell("Data", row, 3).formula }).to eq(['=$B2+A$1&"B2"', '=$B3+A$1&"B2"', "=1/0"])
+        expect(book.cell("Data", 5, 3).value).to eq(Lesath::CellError.new("#DIV/0!"))
+        expect([[1, 1], [2, 1], [2, 2], [2, 4]].map { |row, column| book.number_format("Data", row, column) }).to eq(["General", "mm-dd-yy", "yyyy\\-mm\\-dd", nil])
+        expect(book.date1904?).to be(true)
+        expect(book.cell("Data", 2, 4)).to be_nil
+        expect(book.cell_count).to eq(10)
+        expect { book.number_format("Other", 1, 1) }.to raise_error(Lesath::Error, /unknown sheet/)
+      end
+    end
+
+    it "keeps everything around the cells when a value is edited" do
+      written, book = saved(parts) { |edited| edited.set("Data", 2, 1, 46_000).set("Data", 1, 3, "typed").set("Data", 2, 2, nil).set("Data", 9, 1, "new") }
+      expect(book.each_cell("Data").map { |row, column, cell| [row, column, cell.value] }).to include([2, 1, 46_000], [1, 3, "typed"], [9, 1, "new"])
+      expect([[2, 1], [2, 2]].map { |row, column| book.number_format("Data", row, column) }).to eq(["mm-dd-yy", "yyyy\\-mm\\-dd"])
+      %w[docProps/core.xml xl/theme/theme1.xml xl/styles.xml xl/printerSettings/printerSettings1.bin].each { |name| expect(written[name].b).to eq(parts[name].b), name }
+      sheet = written["xl/worksheets/sheet1.xml"]
+      expect(sheet).to include("<pane ySplit='1' topLeftCell='A2' state='frozen'/>", "<col min='1' max='1' width='24.5' customWidth='1'/>", "<mergeCell ref='A6:B7'/>", "<row r='1' ht='30' customHeight='1' x14ac:dyDescent='0.25'>",
+                               "<row r='4' hidden='1'>", "<c r='B2' s='2'/>", "<c r='D2' s='3'/>", "<phoneticPr fontId='1'/>", "<rPh sb='0' eb='2'><t>トウキョウ</t></rPh>", "mc:Ignorable='x14ac'", "<hyperlink ref='A1' r:id='rId2'/>")
+      expect(sheet).not_to include("<dimension", "<rPr>")
+      expect(written["xl/worksheets/_rels/sheet1.xml.rels"]).to include("/xl/printerSettings/printerSettings1.bin", "https://example.com/a?b&amp;c", "External")
+      expect(written["xl/workbook.xml"]).to include("date1904='1'", "state='hidden'", "<definedName name='rate'>Data!$B$2</definedName><", "calcId='191029' fullCalcOnLoad='1'", "<x15:thing/>")
+      expect(written.keys).not_to include("xl/calcChain.xml", "xl/sharedStrings.xml")
+    end
+
+    it "writes the same file again when nothing changed" do
+      written, book = saved(parts)
+      expect(written["xl/worksheets/sheet1.xml"]).to include("<is><r><rPr><b/></rPr><t xml:space='preserve'>bold </t></r><r><t>&amp; plain</t></r></is>")
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "again.xlsx")
+        Lesath.write(book, path)
+        expect(Lesath::Package.read(path)).to eq(written.transform_values(&:b))
+      end
+    end
+
+    it "does not drop formatting on the way to ODS" do
+      open_parts(parts) { |book, dir| expect { Lesath.write(book, File.join(dir, "book.ods"), format: :ods) }.to raise_error(Lesath::UnsupportedFeature) }
+      plain = parts.merge("xl/worksheets/sheet1.xml" => parts["xl/worksheets/sheet2.xml"]).reject { |name, _| name.include?("_rels/sheet1") || name.include?("printerSettings") }
+      open_parts(plain) { |book, dir| expect { Lesath.write(book, File.join(dir, "book.ods")) }.to raise_error(Lesath::UnsupportedFeature, /formatting/) }
+    end
+
+    it "still rejects content it would lose and data that does not fit together" do
+      sheet = "xl/worksheets/sheet1.xml"; rels = "xl/worksheets/_rels/sheet1.xml.rels"; strings = "xl/sharedStrings.xml"
+      cases = {
+        "a drawing" => [rels, ->(xml) { xml.sub("printerSettings\"", "drawing\"") }, Lesath::UnsupportedFeature, /drawing/],
+        "a missing link" => [rels, ->(xml) { xml.sub("rId2", "rId9") }, Lesath::InvalidPackage, /relationship/],
+        "a part outside the package" => [rels, ->(xml) { xml.sub("../printerSettings/", "../../../../etc/") }, Lesath::UnsupportedFeature, /part name/],
+        "an array formula" => [sheet, ->(xml) { xml.sub('<f ca="1">', '<f t="array" ref="D3">') }, Lesath::UnsupportedFeature, /array/],
+        "an undefined shared formula" => [sheet, ->(xml) { xml.sub('<f t="shared" si="0"/>', '<f t="shared" si="1"/>') }, Lesath::InvalidPackage, /not defined/],
+        "an undefined style" => [sheet, ->(xml) { xml.sub('s="3"', 's="4"') }, Lesath::InvalidPackage, /style/],
+        "an undefined string" => [sheet, ->(xml) { xml.sub("<v>3</v>", "<v>4</v>") }, Lesath::InvalidPackage, /shared string/],
+        "an unknown error" => [sheet, ->(xml) { xml.sub("<v>#DIV/0!", "<v>#OOPS!") }, Lesath::InvalidPackage, /error/],
+        "a string with a loose edge" => [strings, ->(xml) { xml.sub("<t>Date", "<t> Date") }, Lesath::UnsupportedFeature, /preserve/],
+        "a DTD in a kept part" => ["xl/theme/theme1.xml", ->(xml) { xml.sub("<a:theme", "<!DOCTYPE a><a:theme") }, Lesath::InvalidPackage, /DTD/]
+      }
+      aggregate_failures do
+        cases.each do |label, (name, edit, error, message)|
+          expect { open_parts(parts.merge(name => edit.call(parts[name]))) { nil } }.to raise_error(error, message), label
+        end
+      end
+    end
+
+    it "limits the text that repeated strings and formulas unfold to" do
+      stub_const("Lesath::Package::MAX_TOTAL", 60_000)
+      long = parts.merge("xl/sharedStrings.xml" => parts["xl/sharedStrings.xml"].sub("Date", "x" * 20_000))
+      open_parts(long) { |book| expect(book.cell("Data", 1, 1).value.length).to eq(20_000) }
+      repeated = long["xl/worksheets/sheet1.xml"].gsub("<v>1</v></c><c r=\"C1\"", "<v>0</v></c><c r=\"C1\"").sub("<v>2</v>", "<v>0</v>").sub("<v>3</v>", "<v>0</v>")
+      expect { open_parts(long.merge("xl/worksheets/sheet1.xml" => repeated)) { nil } }.to raise_error(Lesath::InvalidPackage, /repeated text/)
+    end
+
+    it "moves the relative parts of a shared formula and nothing that only looks like one" do
+      { ["SUM(A1:B2)", 1, 0] => "SUM(A2:B3)", ["SUM(A:B)+SUM($1:2)", 1, 1] => "SUM(B:C)+SUM($1:3)", ["'A1 b''s'!A1+Sheet1!B2", 1, 1] => "'A1 b''s'!B2+Sheet1!C3",
+        ["LOG10(A1)+1E5+XFE1+A1.b", 1, 0] => "LOG10(A2)+1E5+XFE1+A1.b", ['IF(A1="x""A1",A1)', 1, 0] => 'IF(A2="x""A1",A2)', ["A1", 0, -1] => "#REF!" }.each do |(text, rows, columns), expected|
+        expect(Lesath::XLSX.move_formula(text, rows, columns)).to eq(expected)
+      end
+    end
+  end
 end

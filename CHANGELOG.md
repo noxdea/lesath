@@ -4,6 +4,13 @@
 
 ### Added
 
+- XLSX files that Excel saved can be read, edited, and written with their
+  formatting: styles, themes, column widths, row heights, merged cells, frozen
+  panes, filters, conditional formats, data validation, page setup, hyperlinks,
+  defined names, hidden sheets, rich text, and document properties.
+- Shared strings, shared formulas, and error results (`Lesath::CellError`) in
+  XLSX files.
+- `Workbook#number_format` and `Workbook#date1904?`, to tell dates from numbers.
 - ODS strings with leading, trailing, or repeated spaces, tabs, and line breaks,
   through `text:s`, `text:tab`, and `text:line-break`.
 

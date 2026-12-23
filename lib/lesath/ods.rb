@@ -33,6 +33,7 @@ module Lesath
     def write(book, path)
       raise Error, "workbook has no sheets" if book.sheet_names.empty?
       raise UnsupportedFeature, "cannot translate xlsx formulas to ODS" if book.source_format == :xlsx && book.sheet_names.any? { |name| book.each_cell(name).any? { |_r, _c, cell| cell.formula } }
+      raise UnsupportedFeature, "cannot write xlsx formatting to ODS" if book.source&.formatted?
       parts = {
         "mimetype" => MIME,
         "META-INF/manifest.xml" => manifest_xml,
@@ -166,6 +167,7 @@ module Lesath
             xml << "<table:table-cell#{formula} office:string-value='#{Package.escape_attribute(cell.value)}' office:value-type='string'><text:p>#{markup(cell.value)}</text:p></table:table-cell>"
           when TrueClass, FalseClass then xml << "<table:table-cell#{formula} office:boolean-value='#{cell.value}' office:value-type='boolean'/>"
           when Numeric then xml << "<table:table-cell#{formula} office:value='#{cell.value}' office:value-type='float'/>"
+          when CellError then raise UnsupportedFeature, "ODS has no error values"
           when NilClass
             raise UnsupportedFeature, "ODS formula requires a cached value"
           end

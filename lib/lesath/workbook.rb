@@ -7,6 +7,18 @@ module Lesath
 
   Cell = Data.define(:value, :formula)
 
+  # The error a formula ended in, such as "#N/A".
+  CellError = Data.define(:code) do
+    def initialize(code:)
+      raise Error, "invalid error value: #{code}" unless self.class::CODES.include?(code)
+
+      super
+    end
+
+    def to_s = code
+  end
+  CellError::CODES = %w[#NULL! #DIV/0! #VALUE! #REF! #NAME? #NUM! #N/A].freeze
+
   class Workbook
     MAX_ROWS = 1_048_576
     MAX_COLUMNS = 16_384
@@ -16,6 +28,9 @@ module Lesath
     INVALID_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/
 
     attr_reader :source_format
+
+    # What the file held besides cells. The codec that read it writes it back.
+    attr_accessor :source # :nodoc:
 
     def initialize(source_format: nil)
       @source_format = source_format
@@ -41,7 +56,7 @@ module Lesath
     def set(sheet, row, column, value = nil, formula: nil)
       cells = @sheets.fetch(sheet) { raise Error, "unknown sheet: #{sheet}" }
       raise Error, "cell coordinates out of range" unless row.is_a?(Integer) && row.between?(1, MAX_ROWS) && column.is_a?(Integer) && column.between?(1, MAX_COLUMNS)
-      raise Error, "unsupported cell value" unless value.nil? || value.is_a?(String) || value == true || value == false || value.is_a?(Integer) || (value.is_a?(Float) && value.finite?)
+      raise Error, "unsupported cell value" unless value.nil? || value.is_a?(String) || value == true || value == false || value.is_a?(CellError) || value.is_a?(Integer) || (value.is_a?(Float) && value.finite?)
       raise Error, "integer exceeds spreadsheet precision" if value.is_a?(Integer) && value.abs > 999_999_999_999_999
       raise Error, "invalid formula" if formula && (!formula.is_a?(String) || formula.empty?)
       value = xml_text(value) if value.is_a?(String)
@@ -61,6 +76,17 @@ module Lesath
       end
       self
     end
+
+    # The number format code of a cell, such as "yyyy-mm-dd", which tells a date
+    # from a number. Nil when the code depends on the locale of the application.
+    def number_format(sheet, row, column)
+      raise Error, "unknown sheet: #{sheet}" unless @sheets.key?(sheet)
+
+      source ? source.number_format(sheet, row, column) : "General"
+    end
+
+    # Whether date serials count from 1904 instead of 1900.
+    def date1904? = source ? source.date1904 : false
 
     def cell_count = @sheets.values.sum(&:size)
 

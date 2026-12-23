@@ -33,6 +33,10 @@ from Arabic *lasʿa*, “sting.”
 - Read and write XLSX and ODS with multiple ordered sheets and sparse cells.
 - Store strings, finite numbers, booleans, and same-format formula text with a
   cached scalar value.
+- Open, edit, and save workbooks that Excel wrote: styles, column widths, merged
+  cells, frozen panes, conditional formats, rich text, and defined names stay
+  as they were.
+- Read the number format of a cell, to tell a date from a number.
 - Keep leading, trailing, and repeated spaces, tabs, and line breaks in strings.
 - Convert supported scalar workbooks between XLSX and ODS without translating formulas.
 - Reject unsupported package parts, XML content, and spreadsheet features on
@@ -78,8 +82,7 @@ reading, editing, iterating over cells, and writing another format.
 
 Lesath supports up to 200 sheets, 100,000 populated cells, 1,048,576 rows,
 16,384 columns, 15-digit integers, 32,767 UTF-16 units per string, and 31
-characters per sheet name. XLSX uses inline strings and simple scalar cached
-formulas. ODS supports unstyled scalar cells and repeated *blank* rows and
+characters per sheet name. ODS supports unstyled scalar cells and repeated *blank* rows and
 cells. Both formats retain sheet order and names.
 
 Formula text and its cached value are stored, but never evaluated. XLSX
@@ -88,16 +91,16 @@ value, and Lesath rejects formula export to the other format: it does not
 translate formula languages. Callers must update cached values after formula
 inputs change. Without formulas, supported cells can be written to either format.
 
-Styles, rich text, dates and times, merged cells, comments, charts, images,
-macros, validations, hyperlinks, named ranges, external links, and other
-unsupported package parts or XML elements are rejected on import with
-`Lesath::UnsupportedFeature`. ODS strings with carriage returns are also
+XLSX formatting is written back unchanged, not interpreted, except for number
+formats. It cannot be created, or written to ODS. Drawings, charts, images,
+comments, tables, pivot tables, array formulas, macros, external workbooks, and
+other unsupported package parts are rejected on import with
+`Lesath::UnsupportedFeature`, and so is any formatting in an ODS file. ODS strings with carriage returns are also
 rejected on export, because ODS has no markup for them. Invalid ZIP packages,
 corrupt parts, size limits, malformed XML, and XML DTDs raise
 `Lesath::InvalidPackage`. Generated
 files are checked against the same ZIP limits before creating the target
-path. This strict subset does not promise round trips for general Excel or
-LibreOffice files.
+path. An Excel file either opens with all of its content or raises an error.
 
 `Rukbat::Workbook` is not directly accepted: its formatting and formula
 semantics need an explicit adapter and loss policy. Until then, CSV remains

@@ -33,8 +33,10 @@ cell.formula # => "=SUM(A1:A2)"
 cell.value   # => 20.5
 ```
 
-Cached results can be supported strings, finite numbers, or booleans. Always
-provide a non-`nil` result. Imported XLSX formulas without a cached scalar
+Cached results can be supported strings, finite numbers, booleans, or a
+`Lesath::CellError` such as `Lesath::CellError.new("#DIV/0!")`. Always
+provide a non-`nil` result. Excel stores a formula that was filled down once and
+shares it; Lesath gives each cell its own text. Imported XLSX formulas without a cached scalar
 raise `Lesath::UnsupportedFeature`.
 
 ## ODS formulas

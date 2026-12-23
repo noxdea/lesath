@@ -57,11 +57,13 @@ book.cell_count          # => 4
 | `Integer` | Integer within the 15-digit precision limit |
 | Finite `Float` | Numeric cell |
 | `true` or `false` | Boolean cell |
+| `Lesath::CellError` | Error result of an XLSX formula, such as `Lesath::CellError.new("#N/A")` |
 | `nil`, without a formula | Remove the cell |
 
 `Date`, `Time`, `BigDecimal`, arbitrary objects, and non-finite floats are not
-accepted. Convert data explicitly at your application's boundary. A numeric
-date serial stays a number; Lesath does not infer dates.
+accepted. Convert data explicitly at your application's boundary. A date in an
+XLSX file is a number of days, and only its [number format](#number-formats)
+tells it from other numbers.
 
 Cells are immutable `Lesath::Cell` values with `value` and `formula` readers.
 Stored strings and formula text are frozen. To change a cell, call `set`
@@ -107,6 +109,24 @@ end
 cells. An empty sheet is preserved when you write a workbook, but exporting
 a workbook with no sheets raises `Lesath::Error`.
 
+## Number formats
+
+`number_format(sheet, row, column)` returns the format code of a cell from an
+XLSX file, `"General"` for a cell without one, and `nil` when the code depends
+on the language of the application that shows it:
+
+```ruby
+book = Lesath.read("orders.xlsx")
+book.cell("Orders", 2, 1).value     # => 45000
+book.number_format("Orders", 2, 1)  # => "yyyy-mm-dd"
+
+epoch = book.date1904? ? Date.new(1904, 1, 1) : Date.new(1899, 12, 30)
+epoch + 45_000 # => 2023-03-15
+```
+
+`date1904?` is true for workbooks that count days from 1904, which older versions
+of Excel for Mac wrote.
+
 ## Read, edit, and save
 
 ```ruby
@@ -116,6 +136,11 @@ book.source_format # => :xlsx
 book.set("Sales", 2, 2, 15.0)
 Lesath.write(book, "sales-updated.xlsx")
 ```
+
+The new file keeps the formatting of an XLSX source: `set` changes the value and
+leaves the style of the cell alone. A string with several fonts or a phonetic
+guide keeps them until you set another value. See
+[what is kept](compatibility.html#xlsx-formatting).
 
 `read` returns a workbook only after validating the package and its supported
 content. `write` returns the output path. Both accept an optional

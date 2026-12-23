@@ -211,6 +211,26 @@ module Lesath
       element
     end
 
+    # Writes a parsed element back, inside an element that declares +scope+.
+    def self.markup(element, scope = {"" => ""})
+      content = element.children.map { |child| child.is_a?(String) ? escape(child) : markup(child, element.namespaces) }.join
+      tag = open_tag(element, scope)
+      content.empty? ? "#{tag.chop}/>" : "#{tag}#{content}</#{element.qualified_name}>"
+    end
+
+    def self.open_tag(element, scope = {"" => ""})
+      declarations = element.namespaces.reject { |prefix, uri| prefix == "xml" || scope[prefix] == uri }
+      declarations = declarations.map { |prefix, uri| " xmlns#{":#{prefix}" unless prefix.empty?}='#{escape_attribute(uri)}'" }
+      "<#{element.qualified_name}#{declarations.join}#{attribute_markup(element, element.attributes)}>"
+    end
+
+    def self.attribute_markup(element, attributes)
+      attributes.map do |(namespace, name), value|
+        prefix = element.namespaces.find { |key, uri| uri == namespace && !key.empty? }.first unless namespace.empty?
+        " #{"#{prefix}:" if prefix}#{name}='#{escape_attribute(value)}'"
+      end.join
+    end
+
     def self.render(root)
       document = REXML::Document.new
       document << REXML::XMLDecl.new("1.0", "UTF-8")
