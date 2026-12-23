@@ -12,6 +12,8 @@ module Lesath
     MAX_COLUMNS = 16_384
     MAX_CELLS = 100_000
     MAX_SHEETS = 200
+    MAX_TEXT = 32_767
+    INVALID_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/
 
     attr_reader :source_format
 
@@ -44,7 +46,7 @@ module Lesath
       raise Error, "invalid formula" if formula && (!formula.is_a?(String) || formula.empty?)
       value = xml_text(value) if value.is_a?(String)
       formula = xml_text(formula) if formula
-      raise Error, "cell text exceeds 32767 UTF-16 units" if value.is_a?(String) && value.encode("UTF-16LE").bytesize / 2 > 32_767
+      raise Error, "cell text exceeds 32767 UTF-16 units" if value.is_a?(String) && value.length > MAX_TEXT / 2 && value.encode("UTF-16LE").bytesize / 2 > MAX_TEXT
       raise Error, "too many cells" if !cells.key?([row, column]) && cell_count >= MAX_CELLS
 
       value.nil? && formula.nil? ? cells.delete([row, column]) : cells[[row, column]] = Cell.new(value:, formula:)
@@ -66,7 +68,7 @@ module Lesath
 
     def xml_text(value)
       text = value.encode(Encoding::UTF_8)
-      raise Error, "invalid XML text" unless text.valid_encoding? && !text.match?(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/)
+      raise Error, "invalid XML text" unless text.valid_encoding? && !text.match?(INVALID_XML)
       text.freeze
     rescue EncodingError
       raise Error, "invalid XML text"

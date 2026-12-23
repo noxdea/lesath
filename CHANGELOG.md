@@ -2,10 +2,23 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Reading and writing large sheets is several times faster, and writing XLSX
+  no longer slows down quadratically with the number of rows.
+
 ### Fixed
 
+- XLSX strings keep carriage returns, and `_xHHHH_` sequences are escaped on
+  export and decoded on import, as Excel does.
+- Cells and formulas in packages that use other namespace prefixes are read
+  instead of being dropped or reported as missing.
 - Parts whose bytes do not match their ZIP checksum are rejected.
 - Directory entries and empty parts raise `Lesath::InvalidPackage`.
+- Undefined entities, characters that XML forbids, and missing content types
+  raise a `Lesath::Error` subclass.
+- Tabs and line breaks in sheet names and ODS formulas are written as character
+  references, so that other applications do not read them as spaces.
 - Written files get the permissions of a normally created file instead of being
   readable only by their owner, and can be written to volumes without hard links.
 

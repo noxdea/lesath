@@ -158,6 +158,103 @@ RSpec.describe Lesath do
     end
   end
 
+  %i[xlsx ods].each do |format|
+    it "round-trips text that #{format} has to encode" do
+      texts = [" a  b ", "   ", "a\tb\n c", "\n\n", "tail\t ", "", "_x0041_ & _x005F_", "\u{1F600}", "&#10;<x>\"'"]
+      texts = format == :xlsx ? texts + ["a\r\nb", "\r"] : texts.grep_v(/\A | \z| {2}|[\t\n]/)
+      book = Lesath::Workbook.new.add_sheet("Tab\tand\nline x'y")
+      name = book.sheet_names.first
+      texts.each_with_index do |text, index|
+        book.set(name, index + 1, 1, text)
+        book.set(name, index + 1, 2, text, formula: format == :xlsx ? "=\"#{text}\"" : "of:=\"#{text}\"")
+      end
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "book.#{format}")
+        Lesath.write(book, path)
+        restored = Lesath.read(path)
+        expect(restored.sheet_names).to eq([name])
+        expect(restored.each_cell(name).to_a).to eq(book.each_cell(name).to_a)
+      end
+    end
+  end
+
+  it "writes the escapes other applications expect" do
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "book.xlsx")
+      Lesath.write(Lesath::Workbook.new.add_sheet("S").set("S", 1, 1, "_x0041_"), path)
+      expect(Lesath::Package.read(path).fetch("xl/worksheets/sheet1.xml")).to include("<t>_x005F_x0041_</t>")
+    end
+  end
+
+  def rewrite(format, part, book = Lesath::Workbook.new.add_sheet("S").set("S", 1, 1, "foo"))
+    Dir.mktmpdir do |dir|
+      source = File.join(dir, "source.#{format}")
+      edited = File.join(dir, "edited.#{format}")
+      Lesath.write(book, source)
+      parts = Lesath::Package.read(source)
+      parts[part] = yield(parts.fetch(part).dup.force_encoding(Encoding::UTF_8))
+      Zip::OutputStream.open(edited) do |zip|
+        parts.compact.each do |name, bytes|
+          zip.put_next_entry(name)
+          zip.write(bytes)
+        end
+      end
+      Lesath.read(edited)
+    end
+  end
+
+  it "reads the same content whichever namespace prefixes a package uses" do
+    formulas = Lesath::Workbook.new.add_sheet("S").set("S", 1, 1, 5, formula: "=2+3")
+    prefixed = rewrite(:xlsx, "xl/worksheets/sheet1.xml", formulas) { |xml| xml.gsub(/<(\/?)(?=[a-z])/, '<\\1x:').sub("xmlns=", "xmlns:x=") }
+    expect(prefixed.cell("S", 1, 1)).to eq(Lesath::Cell.new(value: 5, formula: "=2+3"))
+    renamed = rewrite(:xlsx, "xl/workbook.xml") { |xml| xml.sub("xmlns:r=", "xmlns:rel=").gsub("r:id=", "rel:id=") }
+    expect(renamed.cell("S", 1, 1).value).to eq("foo")
+    formulas = Lesath::Workbook.new.add_sheet("S").set("S", 1, 1, 5, formula: "of:=2+3")
+    ods = rewrite(:ods, "content.xml", formulas) { |xml| xml.gsub(/(?<=[ <\/:])table:(?=[a-z-]+[ =>\/])/, "t:").sub("xmlns:table=", "xmlns:t=") }
+    expect(ods.cell("S", 1, 1)).to eq(Lesath::Cell.new(value: 5, formula: "of:=2+3"))
+  end
+
+  it "rejects malformed XML instead of guessing its content" do
+    sheet = "xl/worksheets/sheet1.xml"
+    {
+      "an undefined entity" => ->(xml) { xml.sub("foo", "&bar;") },
+      "a forbidden character reference" => ->(xml) { xml.sub("foo", "&#1;") },
+      "an unclosed root" => ->(xml) { xml.sub("</worksheet>", "") },
+      "a second root" => ->(xml) { "#{xml}<worksheet/>" },
+      "an empty part" => ->(_xml) { "" },
+      "a UTF-16 DTD" => ->(xml) { "\uFEFF#{xml.sub("UTF-8", "UTF-16").sub("<worksheet", "<!DOCTYPE a []><worksheet")}".encode("UTF-16LE").b }
+    }.each do |label, edit|
+      expect { rewrite(:xlsx, sheet, &edit) }.to raise_error(Lesath::InvalidPackage), label
+    end
+    expect(rewrite(:xlsx, sheet) { |xml| "\uFEFF#{xml.sub("UTF-8", "UTF-16")}".encode("UTF-16BE").b }.cell("S", 1, 1).value).to eq("foo")
+    expect { rewrite(:xlsx, "[Content_Types].xml") { nil } }.to raise_error(Lesath::InvalidPackage, /content types/)
+    expect { workbook.set("Sales", 1, 1, "\uFFFE") }.to raise_error(Lesath::Error, /XML/)
+  end
+
+  it "rejects a package whose bytes do not match their checksum" do
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "book.ods")
+      Lesath.write(workbook, path)
+      File.binwrite(path, File.binread(path).sub("application/vnd.oasis", "application/vnd.oasys"))
+      expect { Lesath.read(path) }.to raise_error(Lesath::InvalidPackage, /corrupt/)
+    end
+  end
+
+  it "publishes without hard links and with the caller's file permissions" do
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "book.xlsx")
+      Lesath.write(workbook, path)
+      File.write(File.join(dir, "plain"), "")
+      expect(File.stat(path).mode).to eq(File.stat(File.join(dir, "plain")).mode)
+
+      allow(File).to receive(:link).and_raise(Errno::ENOTSUP)
+      copy = File.join(dir, "copy.xlsx")
+      Lesath.write(workbook, copy)
+      expect(Lesath.read(copy).cell("Sales", 2, 3).value).to eq(12.5)
+      expect { Lesath.write(workbook, copy) }.to raise_error(Lesath::Error, /exists/)
+    end
+  end
+
   it "rejects split ODS text and whitespace that would display differently" do
     Dir.mktmpdir do |dir|
       path = File.join(dir, "book.ods")
@@ -206,30 +303,6 @@ RSpec.describe Lesath do
       expect(Lesath.read(path).cell("S", 1, 1).value).to eq("safe")
       expect { Lesath.write(book, path) }.to raise_error(Lesath::Error, /exists/)
       expect(Lesath.read(path).cell("S", 1, 1).value).to eq("safe")
-    end
-  end
-
-  it "rejects a package whose bytes do not match their checksum" do
-    Dir.mktmpdir do |dir|
-      path = File.join(dir, "book.ods")
-      Lesath.write(workbook, path)
-      File.binwrite(path, File.binread(path).sub("application/vnd.oasis", "application/vnd.oasys"))
-      expect { Lesath.read(path) }.to raise_error(Lesath::InvalidPackage, /corrupt/)
-    end
-  end
-
-  it "publishes without hard links and with the caller's file permissions" do
-    Dir.mktmpdir do |dir|
-      path = File.join(dir, "book.xlsx")
-      Lesath.write(workbook, path)
-      File.write(File.join(dir, "plain"), "")
-      expect(File.stat(path).mode).to eq(File.stat(File.join(dir, "plain")).mode)
-
-      allow(File).to receive(:link).and_raise(Errno::ENOTSUP)
-      copy = File.join(dir, "copy.xlsx")
-      Lesath.write(workbook, copy)
-      expect(Lesath.read(copy).cell("Sales", 2, 3).value).to eq(12.5)
-      expect { Lesath.write(workbook, copy) }.to raise_error(Lesath::Error, /exists/)
     end
   end
 end

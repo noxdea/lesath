@@ -26,7 +26,7 @@ module Lesath
       end
       raise UnsupportedFeature, "unused workbook relationship" unless relationships.empty?
       raise UnsupportedFeature, "unsupported package parts: #{(parts.keys - expected).join(', ')}" unless (parts.keys - expected).empty?
-      content_types(parts.fetch("[Content_Types].xml"), expected)
+      content_types(parts.fetch("[Content_Types].xml") { raise InvalidPackage, "missing content types" }, expected)
       book
     end
 
@@ -46,38 +46,38 @@ module Lesath
     def root_rels(bytes)
       root = Package.xml(bytes)
       Package.check(root, PKG_REL, "Relationships", children: [[PKG_REL, "Relationship"]])
-      rels = root.elements.to_a
+      rels = root.elements
       raise InvalidPackage, "invalid root relationships" unless rels.length == 1
       rel = Package.check(rels.first, PKG_REL, "Relationship", attributes: [["", "Id"], ["", "Type"], ["", "Target"]])
-      raise UnsupportedFeature, "unsupported root relationship" unless rel.attributes["Type"] == WORKBOOK_REL && rel.attributes["Target"] == "xl/workbook.xml"
+      raise UnsupportedFeature, "unsupported root relationship" unless rel["", "Type"] == WORKBOOK_REL && rel["", "Target"] == "xl/workbook.xml"
     end
 
     def workbook_rels(bytes)
       root = Package.xml(bytes)
       Package.check(root, PKG_REL, "Relationships", children: [[PKG_REL, "Relationship"]])
-      relationships = root.elements.to_a.to_h do |rel|
+      relationships = root.elements.to_h do |rel|
         Package.check(rel, PKG_REL, "Relationship", attributes: [["", "Id"], ["", "Type"], ["", "Target"]])
-        raise UnsupportedFeature, "unsupported workbook relationship" unless rel.attributes["Type"] == SHEET_REL
-        target = rel.attributes["Target"]
+        raise UnsupportedFeature, "unsupported workbook relationship" unless rel["", "Type"] == SHEET_REL
+        target = rel["", "Target"]
         raise UnsupportedFeature, "unsafe worksheet relationship" unless target&.match?(/\Aworksheets\/sheet\d+\.xml\z/)
-        [rel.attributes["Id"], "xl/#{target}"]
+        [rel["", "Id"], "xl/#{target}"]
       end
-      raise InvalidPackage, "duplicate workbook relationship" if relationships.length != root.elements.to_a.length
+      raise InvalidPackage, "duplicate workbook relationship" if relationships.length != root.elements.length
       relationships
     end
 
     def workbook_sheets(bytes)
       root = Package.xml(bytes)
       Package.check(root, MAIN, "workbook", children: [[MAIN, "sheets"], [MAIN, "calcPr"]])
-      sheets = root.elements.to_a.select { |element| element.name == "sheets" }
+      sheets = root.elements.select { |element| element.name == "sheets" }
       raise InvalidPackage, "missing sheets" unless sheets.length == 1
-      root.elements.to_a.select { |element| element.name == "calcPr" }.each do |element|
+      root.elements.select { |element| element.name == "calcPr" }.each do |element|
         Package.check(element, MAIN, "calcPr", attributes: [["", "fullCalcOnLoad"]])
       end
       Package.check(sheets.first, MAIN, "sheets", children: [[MAIN, "sheet"]])
-      names = sheets.first.elements.to_a.map do |sheet|
+      names = sheets.first.elements.map do |sheet|
         Package.check(sheet, MAIN, "sheet", attributes: [["", "name"], ["", "sheetId"], [DOC_REL, "id"]])
-        [sheet.attributes["name"], sheet.attributes["r:id"]]
+        [sheet["", "name"], sheet[DOC_REL, "id"]]
       end
       raise InvalidPackage, "workbook has no sheets" if names.empty? || names.any? { |name, id| !name || !id }
       names
@@ -86,16 +86,16 @@ module Lesath
     def content_types(bytes, expected)
       root = Package.xml(bytes)
       Package.check(root, TYPES, "Types", children: [[TYPES, "Default"], [TYPES, "Override"]])
-      overrides = root.elements.to_a.filter_map do |element|
+      overrides = root.elements.filter_map do |element|
         if element.name == "Default"
           Package.check(element, TYPES, "Default", attributes: [["", "Extension"], ["", "ContentType"]])
-          raise UnsupportedFeature, "unsupported content type" unless element.attributes["Extension"] == "rels" && element.attributes["ContentType"] == "application/vnd.openxmlformats-package.relationships+xml"
+          raise UnsupportedFeature, "unsupported content type" unless element["", "Extension"] == "rels" && element["", "ContentType"] == "application/vnd.openxmlformats-package.relationships+xml"
           nil
         else
           Package.check(element, TYPES, "Override", attributes: [["", "PartName"], ["", "ContentType"]])
-          part = element.attributes["PartName"].to_s.delete_prefix("/")
+          part = element["", "PartName"].to_s.delete_prefix("/")
           expected_type = part == "xl/workbook.xml" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" : "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
-          raise UnsupportedFeature, "unsupported part content type" unless element.attributes["ContentType"] == expected_type
+          raise UnsupportedFeature, "unsupported part content type" unless element["", "ContentType"] == expected_type
           part
         end
       end
@@ -105,44 +105,45 @@ module Lesath
     def parse_sheet(bytes, book, name)
       root = Package.xml(bytes)
       Package.check(root, MAIN, "worksheet", children: [[MAIN, "sheetData"]])
-      data = root.elements.to_a
+      data = root.elements
       raise InvalidPackage, "missing sheet data" unless data.length == 1
       Package.check(data.first, MAIN, "sheetData", children: [[MAIN, "row"]])
       data.first.elements.each do |row|
         Package.check(row, MAIN, "row", attributes: [["", "r"]], children: [[MAIN, "c"]])
-        row.elements.each { |cell| parse_cell(cell, book, name) }
+        row_number = row["", "r"].to_i
+        row.elements.each { |cell| parse_cell(cell, book, name, row_number) }
       end
     end
 
-    def parse_cell(element, book, name)
+    def parse_cell(element, book, name, row_number)
       Package.check(element, MAIN, "c", attributes: [["", "r"], ["", "t"], ["", "s"]], children: [[MAIN, "f"], [MAIN, "v"], [MAIN, "is"]])
-      raise InvalidPackage, "duplicate cell child" if element.elements.to_a.map(&:name).tally.values.any? { |count| count > 1 }
-      raise UnsupportedFeature, "cell style is not supported" if element.attributes["s"] && element.attributes["s"] != "0"
-      reference = element.attributes["r"]
+      elements = element.elements
+      parts = elements.to_h { |child| [child.name, child] }
+      raise InvalidPackage, "duplicate cell child" if parts.length != elements.length
+      raise UnsupportedFeature, "cell style is not supported" if element["", "s"] && element["", "s"] != "0"
+      reference = element["", "r"]
       raise InvalidPackage, "invalid cell reference" unless reference&.match?(/\A[A-Z]+[1-9]\d*\z/)
       letters, row = reference.match(/\A([A-Z]+)(\d+)\z/).captures
       column = letters.bytes.reduce(0) { |value, byte| value * 26 + byte - 64 }
       row = row.to_i
-      raise InvalidPackage, "cell outside row" unless element.parent.attributes["r"].to_i == row
+      raise InvalidPackage, "cell outside row" unless row_number == row
       raise InvalidPackage, "duplicate cell: #{reference}" if book.cell(name, row, column)
-      formula = element.elements["f"]
-      value = element.elements["v"]
-      inline = element.elements["is"]
+      formula, value, inline = parts.values_at("f", "v", "is")
       Package.check(formula, MAIN, "f", text: true) if formula
       Package.check(value, MAIN, "v", text: true) if value
       if inline
         Package.check(inline, MAIN, "is", children: [[MAIN, "t"]])
-        raise UnsupportedFeature, "rich text is not supported" unless inline.elements.to_a.length == 1
-        Package.check(inline.elements[1], MAIN, "t", attributes: [["http://www.w3.org/XML/1998/namespace", "space"]], text: true)
-        if whitespace_sensitive?(inline.elements[1].text.to_s) && inline.elements[1].attributes["xml:space"] != "preserve"
+        raise UnsupportedFeature, "rich text is not supported" unless inline.elements.length == 1
+        text = Package.check(inline.elements.first, MAIN, "t", attributes: [[Package::XML, "space"]], text: true)
+        if whitespace_sensitive?(text.text) && text[Package::XML, "space"] != "preserve"
           raise UnsupportedFeature, "inline string needs xml:space=preserve"
         end
       end
       raise InvalidPackage, "conflicting cell values" if inline && value
-      type = element.attributes["t"] || "n"
+      type = element["", "t"] || "n"
       parsed = case type
-      when "inlineStr" then inline&.elements&.[]("t")&.text.to_s
-      when "str" then value&.text.to_s
+      when "inlineStr" then text ? unescape(text.text) : ""
+      when "str" then value ? unescape(value.text) : ""
       when "b" then {"1" => true, "0" => false}.fetch(value&.text) { raise InvalidPackage, "invalid boolean" }
       when "n" then value ? number(value.text) : nil
       else raise UnsupportedFeature, "unsupported cell type: #{type}"
@@ -150,7 +151,7 @@ module Lesath
       raise InvalidPackage, "missing inline string" if type == "inlineStr" && !inline
       raise InvalidPackage, "unexpected inline string" if type != "inlineStr" && inline
       raise UnsupportedFeature, "inline formula is not supported" if formula && inline
-      raise InvalidPackage, "empty formula" if formula && formula.text.to_s.empty?
+      raise InvalidPackage, "empty formula" if formula && formula.text.empty?
       raise UnsupportedFeature, "formula requires a cached value" if formula && !value
       raise UnsupportedFeature, "formula requires a cached value" if formula && parsed.nil?
       book.set(name, row, column, parsed, formula: formula && "=#{formula.text}")
@@ -185,44 +186,47 @@ module Lesath
     end
 
     def workbook_xml(names)
-      root = REXML::Element.new("workbook")
-      root.add_attributes("xmlns" => MAIN, "xmlns:r" => DOC_REL)
-      sheets = root.add_element("sheets")
-      names.each_with_index { |name, index| sheets.add_element("sheet").add_attributes("name" => name, "sheetId" => (index + 1).to_s, "r:id" => "rId#{index + 1}") }
-      root.add_element("calcPr").add_attribute("fullCalcOnLoad", "1")
-      Package.render(root)
+      xml = +"#{Package::DECLARATION}<workbook xmlns:r='#{DOC_REL}' xmlns='#{MAIN}'><sheets>"
+      names.each_with_index do |name, index|
+        xml << "<sheet r:id='rId#{index + 1}' name='#{Package.escape_attribute(name)}' sheetId='#{index + 1}'/>"
+      end
+      xml << "</sheets><calcPr fullCalcOnLoad='1'/></workbook>"
     end
 
     def sheet_xml(book, name)
-      root = REXML::Element.new("worksheet")
-      root.add_attribute("xmlns", MAIN)
-      data = root.add_element("sheetData")
+      xml = +"#{Package::DECLARATION}<worksheet xmlns='#{MAIN}'>"
       previous = nil
       book.each_cell(name) do |row, column, cell|
         raise UnsupportedFeature, "xlsx formula must start with =" if cell.formula && !cell.formula.start_with?("=")
-        current = row == previous ? data.elements.to_a.last : data.add_element("row", {"r" => row.to_s})
+        xml << (previous ? "</row>" : "<sheetData>") << "<row r='#{row}'>" if row != previous
         previous = row
-        node = current.add_element("c", {"r" => reference(row, column)})
-        node.add_element("f").text = cell.formula.delete_prefix("=") if cell.formula
+        type = case cell.value
+        when String then cell.formula ? " t='str'" : " t='inlineStr'"
+        when TrueClass, FalseClass then " t='b'"
+        end
+        xml << "<c r='#{reference(row, column)}'#{type}>"
+        xml << "<f>#{Package.escape(cell.formula.delete_prefix("="))}</f>" if cell.formula
         case cell.value
         when String
+          text = escape(cell.value)
           if cell.formula
-            node.add_attribute("t", "str")
-            node.add_element("v").text = cell.value
+            xml << "<v>#{Package.escape(text)}</v>"
           else
-            node.add_attribute("t", "inlineStr")
-            text = node.add_element("is").add_element("t")
-            text.add_attribute("xml:space", "preserve") if whitespace_sensitive?(cell.value)
-            text.text = cell.value
+            xml << "<is><t#{" xml:space='preserve'" if whitespace_sensitive?(text)}>#{Package.escape(text)}</t></is>"
           end
-        when TrueClass, FalseClass
-          node.add_attribute("t", "b")
-          node.add_element("v").text = cell.value ? "1" : "0"
-        when Numeric then node.add_element("v").text = cell.value.to_s
+        when TrueClass, FalseClass then xml << "<v>#{cell.value ? 1 : 0}</v>"
+        when Numeric then xml << "<v>#{cell.value}</v>"
         end
+        xml << "</c>"
       end
-      Package.render(root)
+      xml << (previous ? "</row></sheetData></worksheet>" : "<sheetData/></worksheet>")
     end
+
+    # SpreadsheetML strings spell characters that XML would lose as _xHHHH_, so
+    # text that already looks like one needs its underscore spelled that way.
+    def escape(text) = text.gsub(/_(?=x\h{4}_)/, "_x005F_").gsub("\r", "_x000D_")
+
+    def unescape(text) = text.gsub(/_x(\h{4})_/) { [Integer(Regexp.last_match(1), 16)].pack("U") }
 
     def reference(row, column)
       letters = +""

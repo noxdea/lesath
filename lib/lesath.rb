@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rexml/document"
+require "rexml/parsers/baseparser"
 require "zip"
 require_relative "lesath/version"
 require_relative "lesath/workbook"
