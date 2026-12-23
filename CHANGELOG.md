@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- ODS strings with leading, trailing, or repeated spaces, tabs, and line breaks,
+  through `text:s`, `text:tab`, and `text:line-break`.
+
 ### Changed
 
 - Reading and writing large sheets is several times faster, and writing XLSX

@@ -84,7 +84,7 @@ Lesath.write(book, "converted.ods")
 ```
 
 Cross-format conversion requires cells that the destination can represent.
-Formulas are not translated, and ODS has stricter string whitespace rules.
+Formulas are not translated, and ODS strings cannot contain carriage returns.
 See [formulas and cached values](formulas.html) and
 [compatibility and limits](compatibility.html).
 

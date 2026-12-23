@@ -55,8 +55,9 @@ cell.formula # => "of:=SUM([.A1:.A2])"
 cell.value   # => 20.5
 ```
 
-ODS formula import and export require a cached value. The same ODS string
-whitespace restrictions apply to string results.
+ODS formula import and export require a cached value. String results follow
+the same [whitespace rules](compatibility.html#string-whitespace) as other
+strings.
 
 ## Update cached results
 

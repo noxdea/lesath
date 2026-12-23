@@ -33,6 +33,7 @@ from Arabic *lasʿa*, “sting.”
 - Read and write XLSX and ODS with multiple ordered sheets and sparse cells.
 - Store strings, finite numbers, booleans, and same-format formula text with a
   cached scalar value.
+- Keep leading, trailing, and repeated spaces, tabs, and line breaks in strings.
 - Convert supported scalar workbooks between XLSX and ODS without translating formulas.
 - Reject unsupported package parts, XML content, and spreadsheet features on
   import; refuse to overwrite an existing file on export.
@@ -90,9 +91,10 @@ inputs change. Without formulas, supported cells can be written to either format
 Styles, rich text, dates and times, merged cells, comments, charts, images,
 macros, validations, hyperlinks, named ranges, external links, and other
 unsupported package parts or XML elements are rejected on import with
-`Lesath::UnsupportedFeature`. ODS strings that need `<text:s>`, tabs, or line
-breaks are also rejected instead of changing their display text. Invalid ZIP
-packages, size limits, and XML DTDs raise `Lesath::InvalidPackage`. Generated
+`Lesath::UnsupportedFeature`. ODS strings with carriage returns are also
+rejected on export, because ODS has no markup for them. Invalid ZIP packages,
+corrupt parts, size limits, malformed XML, and XML DTDs raise
+`Lesath::InvalidPackage`. Generated
 files are checked against the same ZIP limits before creating the target
 path. This strict subset does not promise round trips for general Excel or
 LibreOffice files.

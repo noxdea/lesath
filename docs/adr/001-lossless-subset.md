@@ -41,9 +41,10 @@ many office-generated workbooks with default style or metadata parts. Expand
 the subset only with a fixture proving that each added feature survives a
 read/write round trip or produces a clear error.
 
-ODS whitespace that requires `text:s`, tabs or line-break markup is rejected
-until those elements are supported. XLSX inline strings use `xml:space` when
-needed. Public cell text is immutable, and generated packages must pass the
+ODS whitespace uses `text:s`, `text:tab` and `text:line-break`; round trips and
+rejected forms are covered by specs. Literal whitespace that a reader would
+collapse, multiple paragraphs and carriage returns are rejected. XLSX inline
+strings use `xml:space` and `_xHHHH_` escapes when needed. Public cell text is immutable, and generated packages must pass the
 same size and compression checks as imported packages before publication.
 
 The model is intentionally independent of Rukbat. A future adapter should

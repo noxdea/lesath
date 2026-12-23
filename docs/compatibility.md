@@ -19,7 +19,7 @@ There is no option to import a workbook while silently dropping its content.
 | --- | --- | --- |
 | Multiple ordered sheets with names | Supported | Supported |
 | Sparse cells | Supported | Supported |
-| Plain strings | Inline strings; scalar string caches | Unstyled strings with matching display text |
+| Plain strings | Inline strings; scalar string caches | Unstyled strings with matching display text, spaces, tabs, and line breaks |
 | Finite numbers and booleans | Supported | Supported |
 | Formula text with a cached scalar | `=` prefix | `of:=` prefix |
 | Repeated blank rows and cells | Not used by the writer | Supported |
@@ -46,14 +46,19 @@ style remains a number. Do not treat it as a `Date` or `Time` automatically.
 
 ### String whitespace
 
-XLSX inline strings preserve leading and trailing whitespace, repeated
-spaces, tabs, and line breaks through `xml:space="preserve"` where needed.
+Both formats preserve leading and trailing spaces, repeated spaces, tabs, and
+line feeds in strings, including string formula caches.
 
-ODS rejects strings with leading or trailing ASCII spaces, consecutive ASCII
-spaces, tabs, carriage returns, or line feeds. These require `text:s`, tab,
-or line-break markup that Lesath does not support. The restriction applies
-to both imported strings and exported values, including formula caches.
-An empty string and a single interior space are supported.
+XLSX inline strings use `xml:space="preserve"` where needed. Characters that
+XML cannot carry unchanged use the SpreadsheetML `_xHHHH_` escape: a carriage
+return is written as `_x000D_`, and text that already looks like an escape,
+such as `_x0041_`, is written as `_x005F_x0041_`. Import decodes these escapes.
+
+ODS uses `text:s`, `text:tab`, and `text:line-break`. A string that contains a
+carriage return cannot be exported to ODS and raises
+`Lesath::UnsupportedFeature`. On import, literal whitespace that an ODS
+application would collapse is rejected, as are strings split over several
+`text:p` paragraphs.
 
 ## Workbook limits
 
@@ -80,8 +85,8 @@ UTF-16 code units, so the string limit is not a simple character count.
 | Total uncompressed bytes | 50 MiB |
 | Advertised compression ratio | 1,000:1 |
 | Paths | No absolute paths, parent traversal, backslashes, or NUL bytes |
-| Entries | No duplicate names or encrypted entries |
-| XML | No DTD or entity declarations |
+| Entries | No duplicate names, encrypted entries, directories, or checksum mismatches |
+| XML | Well-formed UTF-8 or UTF-16 without DTD, entity declarations, or undefined entities |
 
 The generated ZIP is checked against the same package limits before the
 target path is created. Highly repetitive data can exceed the compression

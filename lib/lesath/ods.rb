@@ -109,12 +109,23 @@ module Lesath
     end
 
     def paragraph_text(paragraph)
-      Package.check(paragraph, TEXT, "p", text: true)
+      Package.check(paragraph, TEXT, "p", children: [[TEXT, "s"], [TEXT, "tab"], [TEXT, "line-break"]], text: true)
       if paragraph.text.match?(/\A | \z| {2}|[\t\r\n]/)
         raise UnsupportedFeature, "ODS string whitespace needs text:s, tab, or line-break markup"
       end
 
-      paragraph.text
+      paragraph.children.each_with_object(+"") do |child, text|
+        if child.is_a?(String) then text << child
+        elsif child.name == "s"
+          Package.check(child, TEXT, "s", attributes: [[TEXT, "c"]])
+          spaces = count(child[TEXT, "c"])
+          raise Error, "cell text exceeds 32767 UTF-16 units" if text.length + spaces > Workbook::MAX_TEXT
+          text << " " * spaces
+        else
+          Package.check(child, TEXT, child.name)
+          text << (child.name == "tab" ? "\t" : "\n")
+        end
+      end
     end
 
     def count(value)
@@ -165,12 +176,18 @@ module Lesath
       xml << "</office:spreadsheet></office:body></office:document-content>"
     end
 
+    # A reader collapses literal whitespace in a paragraph, except for a single
+    # space between other characters.
     def markup(text)
-      if text.match?(/\A | \z| {2}|[\t\r\n]/)
-        raise UnsupportedFeature, "ODS string whitespace needs text:s, tab, or line-break support"
-      end
+      raise UnsupportedFeature, "ODS strings cannot contain carriage returns" if text.include?("\r")
 
-      Package.escape(text)
+      Package.escape(text).gsub(/(?<![^\t\n]) +| {2,}| +(?![^\t\n])|\t|\n/) do |space|
+        case space
+        when "\t" then "<text:tab/>"
+        when "\n" then "<text:line-break/>"
+        else "<text:s text:c='#{space.length}'/>"
+        end
+      end
     end
   end
 end

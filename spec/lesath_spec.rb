@@ -143,25 +143,10 @@ RSpec.describe Lesath do
     end
   end
 
-  it "preserves XLSX whitespace and rejects ODS whitespace it cannot encode" do
-    Dir.mktmpdir do |dir|
-      book = Lesath::Workbook.new.add_sheet("S")
-      book.set("S", 1, 1, " a  b ")
-      xlsx = File.join(dir, "book.xlsx")
-      Lesath.write(book, xlsx)
-      Zip::File.open(xlsx) do |zip|
-        expect(zip.find_entry("xl/worksheets/sheet1.xml").get_input_stream { |input| input.read }).to include("xml:space='preserve'")
-      end
-      expect(Lesath.read(xlsx).cell("S", 1, 1).value).to eq(" a  b ")
-      expect { Lesath.write(book, File.join(dir, "book.ods")) }
-        .to raise_error(Lesath::UnsupportedFeature, /whitespace/)
-    end
-  end
-
   %i[xlsx ods].each do |format|
     it "round-trips text that #{format} has to encode" do
       texts = [" a  b ", "   ", "a\tb\n c", "\n\n", "tail\t ", "", "_x0041_ & _x005F_", "\u{1F600}", "&#10;<x>\"'"]
-      texts = format == :xlsx ? texts + ["a\r\nb", "\r"] : texts.grep_v(/\A | \z| {2}|[\t\n]/)
+      texts += ["a\r\nb", "\r"] if format == :xlsx
       book = Lesath::Workbook.new.add_sheet("Tab\tand\nline x'y")
       name = book.sheet_names.first
       texts.each_with_index do |text, index|
@@ -178,11 +163,16 @@ RSpec.describe Lesath do
     end
   end
 
-  it "writes the escapes other applications expect" do
+  it "writes the markup other applications need to show whitespace and escapes" do
     Dir.mktmpdir do |dir|
-      path = File.join(dir, "book.xlsx")
-      Lesath.write(Lesath::Workbook.new.add_sheet("S").set("S", 1, 1, "_x0041_"), path)
-      expect(Lesath::Package.read(path).fetch("xl/worksheets/sheet1.xml")).to include("<t>_x005F_x0041_</t>")
+      book = Lesath::Workbook.new.add_sheet("S")
+      book.set("S", 1, 1, " a  b\n_x0041_")
+      Lesath.write(book, File.join(dir, "book.xlsx"))
+      Lesath.write(book, File.join(dir, "book.ods"))
+      expect(Lesath::Package.read(File.join(dir, "book.xlsx")).fetch("xl/worksheets/sheet1.xml"))
+        .to include("<t xml:space='preserve'> a  b\n_x005F_x0041_</t>")
+      expect(Lesath::Package.read(File.join(dir, "book.ods")).fetch("content.xml"))
+        .to include("office:string-value=' a  b&#10;_x0041_'", "<text:p><text:s text:c='1'/>a<text:s text:c='2'/>b<text:line-break/>_x0041_</text:p>")
     end
   end
 
@@ -201,6 +191,18 @@ RSpec.describe Lesath do
       end
       Lesath.read(edited)
     end
+  end
+
+  it "bounds and validates ODS whitespace markup" do
+    text = ->(markup) do
+      rewrite(:ods, "content.xml") { |xml| xml.sub(" office:string-value='foo'", "").sub("<text:p>foo<", "<text:p>#{markup}<") }.cell("S", 1, 1).value
+    end
+    expect(text.call("a <text:s text:c=\"2\"/>b<text:s/>")).to eq("a   b ")
+    expect { text.call("<text:s text:c='9999999'/>") }.to raise_error(Lesath::Error, /32767/)
+    expect { text.call("<text:s text:c='30000'/>" * 2) }.to raise_error(Lesath::Error, /32767/)
+    expect { text.call("a <text:s/> b") }.to raise_error(Lesath::UnsupportedFeature, /whitespace/)
+    expect { text.call("a<text:span>b</text:span>") }.to raise_error(Lesath::UnsupportedFeature, /span/)
+    expect { text.call("<text:tab>b</text:tab>") }.to raise_error(Lesath::UnsupportedFeature)
   end
 
   it "reads the same content whichever namespace prefixes a package uses" do
