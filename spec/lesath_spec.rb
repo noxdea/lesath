@@ -208,4 +208,28 @@ RSpec.describe Lesath do
       expect(Lesath.read(path).cell("S", 1, 1).value).to eq("safe")
     end
   end
+
+  it "rejects a package whose bytes do not match their checksum" do
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "book.ods")
+      Lesath.write(workbook, path)
+      File.binwrite(path, File.binread(path).sub("application/vnd.oasis", "application/vnd.oasys"))
+      expect { Lesath.read(path) }.to raise_error(Lesath::InvalidPackage, /corrupt/)
+    end
+  end
+
+  it "publishes without hard links and with the caller's file permissions" do
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "book.xlsx")
+      Lesath.write(workbook, path)
+      File.write(File.join(dir, "plain"), "")
+      expect(File.stat(path).mode).to eq(File.stat(File.join(dir, "plain")).mode)
+
+      allow(File).to receive(:link).and_raise(Errno::ENOTSUP)
+      copy = File.join(dir, "copy.xlsx")
+      Lesath.write(workbook, copy)
+      expect(Lesath.read(copy).cell("Sales", 2, 3).value).to eq(12.5)
+      expect { Lesath.write(workbook, copy) }.to raise_error(Lesath::Error, /exists/)
+    end
+  end
 end

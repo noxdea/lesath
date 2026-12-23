@@ -18,19 +18,22 @@ module Lesath
           name = entry.name
           raise InvalidPackage, "unsafe ZIP path" if name.start_with?("/") || name.include?("\\") || name.split("/").include?("..") || name.include?("\0")
           raise InvalidPackage, "duplicate ZIP part: #{name}" if parts.key?(name)
+          raise InvalidPackage, "ZIP entry is not a file: #{name}" unless entry.file?
           raise InvalidPackage, "encrypted ZIP entry" if (entry.gp_flags & 1) != 0
           raise InvalidPackage, "ZIP part too large" if entry.size > MAX_PART || total + entry.size > MAX_TOTAL
           raise InvalidPackage, "suspicious ZIP compression" if entry.compressed_size.positive? && entry.size > entry.compressed_size * 1_000
 
-          bytes = entry.get_input_stream { |input| input.read(MAX_PART + 1) }
+          bytes = entry.get_input_stream { |input| input.read(MAX_PART + 1) }.to_s
           raise InvalidPackage, "ZIP part too large" if bytes.bytesize > MAX_PART
+          raise InvalidPackage, "ZIP part is corrupt: #{name}" if Zlib.crc32(bytes) != entry.crc
+
           total += bytes.bytesize
           raise InvalidPackage, "ZIP package too large" if total > MAX_TOTAL
           parts[name] = bytes
         end
         parts
       end
-    rescue Zip::Error, SystemCallError => error
+    rescue Zip::Error, Zlib::Error, SystemCallError => error
       raise InvalidPackage, "cannot read package: #{error.message}"
     end
 
@@ -47,26 +50,33 @@ module Lesath
           end
         end
         read(file.path) # An output must satisfy the same ZIP limits as an input.
-        if Gem.win_platform?
-          created = completed = false
-          begin
-            File.open(target, File::WRONLY | File::CREAT | File::EXCL) do |output|
-              created = true
-              IO.copy_stream(file.path, output)
-              output.flush
-              output.fsync
-            end
-            completed = true
-          ensure
-            File.unlink(target) if created && !completed && File.file?(target)
-          end
-        else
-          File.link(file.path, target)
-        end
+        publish(file.path, target)
       end
       path
     rescue Errno::EEXIST
       raise Error, "target already exists: #{path}"
+    end
+
+    def self.publish(source, target)
+      return copy_exclusively(source, target) if Gem.win_platform?
+
+      File.chmod(0o666 & ~File.umask, source) # Tempfile creates it private to the user.
+      File.link(source, target)
+    rescue Errno::EPERM, Errno::ENOTSUP, Errno::EOPNOTSUPP, Errno::ENOSYS # FAT and some network volumes have no hard links.
+      copy_exclusively(source, target)
+    end
+
+    def self.copy_exclusively(source, target)
+      created = completed = false
+      File.open(target, File::WRONLY | File::CREAT | File::EXCL) do |output|
+        created = true
+        IO.copy_stream(source, output)
+        output.flush
+        output.fsync
+      end
+      completed = true
+    ensure
+      File.unlink(target) if created && !completed && File.file?(target)
     end
 
     def self.xml(bytes)
