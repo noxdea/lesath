@@ -37,6 +37,10 @@ module Lesath
 
     ROW_ATTRIBUTES = %w[r spans s customFormat ht hidden customHeight outlineLevel collapsed thickTop thickBot ph].freeze
     MAX_FORMULA = 8_192
+    MAX_STYLES = 64_000
+    STYLES = "<styleSheet xmlns='#{MAIN}'><fonts count='1'><font><sz val='11'/><name val='Calibri'/></font></fonts>" \
+      "<fills count='2'><fill><patternFill patternType='none'/></fill><fill><patternFill patternType='gray125'/></fill></fills>" \
+      "<borders count='1'><border/></borders><cellStyleXfs count='1'><xf/></cellStyleXfs><cellXfs count='1'><xf numFmtId='0' xfId='0'/></cellXfs><cellStyles count='1'><cellStyle name='Normal' xfId='0' builtinId='0'/></cellStyles></styleSheet>"
 
     # Codes for the number format ids that a file refers to without defining them.
     NUMBER_FORMATS = {
@@ -56,12 +60,30 @@ module Lesath
       def plain? = [before, after, rows, styles, strings, relationships].all?(&:empty?) && state.nil?
     end
 
-    Source = Struct.new(:parts, :root, :workbook, :open, :before, :data, :after, :close, :layouts, :formats, :date1904, keyword_init: true) do
+    Source = Struct.new(:parts, :root, :workbook, :open, :before, :data, :after, :close, :layouts, :formats, :date1904, :added, keyword_init: true) do
       def self.blank = new(parts: {}, root: [], workbook: [], open: "<workbook xmlns:r='#{DOC_REL}' xmlns='#{MAIN}'>", before: "", data: "",
-                           after: "<calcPr fullCalcOnLoad='1'/>", close: "</workbook>", layouts: {}, formats: ["General"], date1904: false)
+                           after: "<calcPr fullCalcOnLoad='1'/>", close: "</workbook>", layouts: {}, formats: ["General"], date1904: false, added: [])
       def layout(sheet) = layouts[sheet] || Layout.blank
       def formatted? = parts.any? || !before.empty? || after != Source.blank.after || !layouts.values.all?(&:plain?)
       def number_format(sheet, row, column) = formats[layout(sheet).styles[[row, column]] || 0]
+
+      # Gives a cell its own style with another number format. Added styles refer to the one they come from.
+      def format(sheet, row, column, code)
+        styles = (layouts[sheet] ||= Layout.blank).styles
+        base = styles[[row, column]] || 0
+        return if formats[base] == code
+        raise Error, "too many styled cells" if !styles.key?([row, column]) && styles.length >= Workbook::MAX_CELLS
+        first = formats.length - added.length
+        base = added[base - first].first if base >= first
+        return styles[[row, column]] = base if formats[base] == code
+        index = added.index([base, code])
+        unless index
+          raise Error, "too many styles" if formats.length >= MAX_STYLES
+          self.formats += [code]
+          index = added.push([base, code]).length - 1
+        end
+        styles[[row, column]] = first + index
+      end
     end
 
     # What parsing the sheets of one file shares. Repeated strings and formulas can
@@ -133,7 +155,9 @@ module Lesath
       parts["_rels/.rels"] = relationships_xml([Relationship.new("rId1", WORKBOOK_REL, "xl/workbook.xml"), *numbered(source.root, 2)])
       parts["xl/workbook.xml"] = workbook_xml(book.sheet_names, source)
       sheets = book.sheet_names.each_index.map { |index| Relationship.new("rId#{index + 1}", SHEET_REL, "worksheets/sheet#{index + 1}.xml") }
-      parts["xl/_rels/workbook.xml.rels"] = relationships_xml(sheets + numbered(source.workbook, sheets.length + 1))
+      styles = source.workbook.find { |rel| rel.type == STYLES_REL }
+      kept = styles || source.added.empty? ? source.workbook : [*source.workbook, styles = Relationship.new(nil, STYLES_REL, "/xl/styles.xml")]
+      parts["xl/_rels/workbook.xml.rels"] = relationships_xml(sheets + numbered(kept, sheets.length + 1))
       book.sheet_names.each_with_index do |name, index|
         parts["xl/worksheets/sheet#{index + 1}.xml"] = sheet_xml(book, name)
         types["xl/worksheets/sheet#{index + 1}.xml"] = SHEET_TYPE
@@ -141,6 +165,11 @@ module Lesath
         parts["xl/worksheets/_rels/sheet#{index + 1}.xml.rels"] = relationships_xml(rels) unless rels.empty?
       end
       source.parts.each { |name, (bytes, type)| parts[name] = bytes; types[name] = type }
+      unless source.added.empty?
+        name = styles.target.delete_prefix("/")
+        parts[name] = styles_xml(parts.fetch(name, STYLES), source.added)
+        types[name] = WORKBOOK_PARTS.fetch(STYLES_REL)
+      end
       parts["[Content_Types].xml"] = types_xml(types)
       Package.write(parts, path)
     end
@@ -251,6 +280,47 @@ module Lesath
       find = ->(parent, name) { root.elements.find { |element| element.name == parent }&.elements.to_a.select { |element| element.name == name } }
       codes = NUMBER_FORMATS.merge(find.call("numFmts", "numFmt").to_h { |format| [format["", "numFmtId"].to_i, format["", "formatCode"].to_s.freeze] })
       find.call("cellXfs", "xf").map { |style| codes[style["", "numFmtId"].to_i] }.then { |formats| formats.empty? ? ["General"] : formats }
+    end
+
+    # One element describes a range of columns, so the column is cut out of the range it is in.
+    def resize_column(layout, column, width)
+      root = Package.xml("#{layout.open}#{layout.before}#{layout.close}")
+      build = ->(name, attributes) { Package::Element.new(root.qualified_name.sub("worksheet", name), MAIN, name, attributes, root.namespaces, []) }
+      columns = root.elements.find { |element| element.name == "cols" } || build.call("cols", {}).tap { |element| root.children << element }
+      ranges = columns.elements.to_h { |element| [element, [element["", "min"].to_i, element["", "max"].to_i]] }
+      current = ranges.find { |_element, (first, last)| column.between?(first, last) }&.first || build.call("col", {})
+      piece = lambda do |first, last, extra = {}|
+        current.dup.tap { |element| element.attributes = current.attributes.merge({["", "min"] => first.to_s, ["", "max"] => last.to_s}, extra) } if first <= last
+      end
+      first, last = ranges.fetch(current, [column, column])
+      pieces = [piece.call(first, column - 1), piece.call(column, column, ["", "width"] => width.to_f.to_s, ["", "customWidth"] => "1"), piece.call(column + 1, last)]
+      columns.children = (columns.elements.reject { |element| element.equal?(current) } + pieces.compact).sort_by { |element| element["", "min"].to_i }
+      layout.before = root.elements.map { |element| Package.markup(element, root.namespaces) }.join
+    end
+
+    # Copies the style that each added one comes from, with another number format.
+    def styles_xml(bytes, added)
+      root = Package.xml(bytes)
+      find = ->(name) { root.elements.find { |element| element.namespace == MAIN && element.name == name } }
+      styles = find.call("cellXfs")
+      raise UnsupportedFeature, "styles without cell formats" unless styles&.elements&.any?
+      build = ->(name, attributes) { Package::Element.new(root.qualified_name.sub("styleSheet", name), MAIN, name, attributes.transform_keys { |key| ["", key] }, root.namespaces, []) }
+      codes = find.call("numFmts")
+      root.children.unshift(codes = build.call("numFmts", {})) unless codes
+      ids = NUMBER_FORMATS.invert.merge(codes.elements.to_h { |element| [element["", "formatCode"], element["", "numFmtId"].to_i] })
+      originals = styles.elements
+      added.each do |base, code|
+        unless ids.key?(code)
+          ids[code] = [163, *ids.values].max + 1
+          codes.children << build.call("numFmt", "numFmtId" => ids[code].to_s, "formatCode" => code)
+        end
+        style = originals[base].dup
+        style.attributes = style.attributes.merge(["", "numFmtId"] => ids[code].to_s, ["", "applyNumberFormat"] => "1")
+        styles.children << style
+      end
+      root.children.delete(codes) if codes.elements.empty?
+      [codes, styles].each { |list| list.attributes = list.attributes.merge(["", "count"] => list.elements.length.to_s) }
+      Package::DECLARATION + Package.markup(root)
     end
 
     def shared_strings(bytes)

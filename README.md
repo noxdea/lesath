@@ -36,7 +36,7 @@ from Arabic *lasʿa*, “sting.”
 - Open, edit, and save workbooks that Excel wrote: styles, column widths, merged
   cells, frozen panes, conditional formats, rich text, and defined names stay
   as they were.
-- Read the number format of a cell, to tell a date from a number.
+- Write and read dates, and set the number format of a cell, such as `0.0%`, and the width of a column in XLSX files.
 - Keep leading, trailing, and repeated spaces, tabs, and line breaks in strings.
 - Convert supported scalar workbooks between XLSX and ODS without translating formulas.
 - Reject unsupported package parts, XML content, and spreadsheet features on
@@ -92,7 +92,7 @@ translate formula languages. Callers must update cached values after formula
 inputs change. Without formulas, supported cells can be written to either format.
 
 XLSX formatting is written back unchanged, not interpreted, except for number
-formats. It cannot be created, or written to ODS. Drawings, charts, images,
+formats. Only number formats and column widths can be created, and none of it can be written to ODS. Drawings, charts, images,
 comments, tables, pivot tables, array formulas, macros, external workbooks, and
 other unsupported package parts are rejected on import with
 `Lesath::UnsupportedFeature`, and so is any formatting in an ODS file. ODS strings with carriage returns are also

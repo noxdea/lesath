@@ -40,11 +40,10 @@ An XLSX workbook that you read, edit, and write keeps:
 - strings with several fonts and phonetic guides, until their value changes
 - hyperlinks, defined names, hidden sheets, and document properties
 
-Lesath does not interpret this content, apart from
-[number formats](usage.html#number-formats). It writes it back unchanged and does
+Lesath can set [number formats and column widths](usage.html#dates-and-number-formats).
+It does not interpret the rest of this content, writes it back unchanged, and does
 not adjust it, so a filter or a merged cell still covers the same cells after an
-edit. Formatting cannot be created, and a formatted workbook cannot be written
-to ODS.
+edit. A formatted workbook cannot be written to ODS.
 
 Shared strings and shared formulas become the text of each cell. Lesath leaves
 out what the application derives from the cells: the used range of a sheet, the

@@ -42,6 +42,32 @@ RSpec.describe Lesath do
     end
   end
 
+  it "writes dates and number formats to a new workbook" do
+    book = Lesath::Workbook.new.add_sheet("Data")
+    dates = [Date.new(1900, 1, 1), Date.new(1900, 2, 28), Date.new(1900, 3, 1), Date.new(2026, 12, 25), Date.new(9999, 12, 31)]
+    dates.each_with_index { |date, index| book.set("Data", index + 1, 1, date) }
+    time = Time.new(2026, 12, 25, 23, 59, 59.5)
+    book.set("Data", 1, 2, time).set("Data", 2, 2, DateTime.new(2026, 12, 25, 6)).set("Data", 3, 2, 1234.5, format: "#,##0.00").set("Data", 4, 2, 5, format: '"day" 0')
+    book.set("Data", 5, 2, nil, format: "[h]:mm").set("Data", 6, 2, 60, format: "yyyy-mm-dd").set("Data", 7, 2, Date.new(2026, 1, 1), format: "d mmm")
+    expect(dates.each_index.map { |index| book.cell("Data", index + 1, 1).value }).to eq([1, 59, 61, 46_381, 2_958_465])
+
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "dates.xlsx")
+      copy = Lesath.read(Lesath.write(book, path))
+      expect(dates.each_index.map { |index| copy.date("Data", index + 1, 1) }).to eq(dates)
+      expect((1..7).map { |row| copy.date("Data", row, 2) }).to eq([time, Time.new(2026, 12, 25, 6), nil, nil, nil, nil, Date.new(2026, 1, 1)])
+      expect((1..7).map { |row| copy.number_format("Data", row, 2) }).to eq(["yyyy-mm-dd hh:mm:ss", "yyyy-mm-dd hh:mm:ss", "#,##0.00", '"day" 0', "[h]:mm", "yyyy-mm-dd", "d mmm"])
+      expect(Lesath::Package.read(path)["xl/styles.xml"].scan("<xf").length).to eq(8)
+      expect { Lesath.write(book, File.join(dir, "dates.ods")) }.to raise_error(Lesath::UnsupportedFeature, /formatting/)
+      again = File.join(dir, "again.xlsx")
+      Lesath.write(copy.set("Data", 1, 1, Date.new(2000, 1, 1)), again)
+      expect(Lesath::Package.read(again)["xl/styles.xml"]).to eq(Lesath::Package.read(path)["xl/styles.xml"])
+    end
+    [Date.new(1899, 12, 31), Date.new(10_000, 1, 1)].each { |date| expect { book.set("Data", 1, 1, date) }.to raise_error(Lesath::Error, /range/) }
+    ["", "0" * 256, 1, "\u0001"].each { |format| expect { book.set("Data", 9, 9, 1, format:) }.to raise_error(Lesath::Error) }
+    expect([book.cell("Data", 9, 9), book.cell("Data", 1, 1).value]).to eq([nil, 1])
+  end
+
   it "rejects cross-format formula export" do
     Dir.mktmpdir do |dir|
       book = workbook
@@ -406,6 +432,31 @@ RSpec.describe Lesath do
         Lesath.write(book, path)
         expect(Lesath::Package.read(path)).to eq(written.transform_values(&:b))
       end
+    end
+
+    it "gives edited cells a number format and keeps the rest of their style" do
+      written, book = saved(parts) do |edited|
+        edited.set("Data", 2, 1, Date.new(2026, 12, 25)).set("Data", 2, 2, 0.5, format: "0.0%").set("Data", 1, 1, Time.new(2026, 1, 2, 3, 4, 5.25))
+        edited.set("Data", 2, 2, 0.5, format: "0.00%").set("Data", 3, 3, 1, format: "0.0%")
+      end
+      expect([[2, 1], [2, 2], [1, 1], [3, 3]].map { |row, column| book.number_format("Data", row, column) }).to eq(["mm-dd-yy", "0.00%", "yyyy-mm-dd hh:mm:ss", "0.0%"])
+      expect([[2, 1], [2, 2], [1, 1]].map { |row, column| book.date("Data", row, column) }).to eq([Date.new(2026, 12, 25), nil, Time.new(2026, 1, 2, 3, 4, 5.25)])
+      expect(book.cell("Data", 2, 1).value).to eq(Date.new(2026, 12, 25) - Date.new(1904, 1, 1))
+      styles = written["xl/styles.xml"]
+      expect(styles).to include("<font><b/></font>", "<numFmts count='3'>", "formatCode='yyyy\\-mm\\-dd'", "<numFmt numFmtId='166' formatCode='yyyy-mm-dd hh:mm:ss'/>", "<cellXfs count='8'>")
+      expect(styles).to include("<xf numFmtId='14' applyNumberFormat='1'/>")
+    end
+
+    it "sets the width of one column out of a range" do
+      wide = parts.merge("xl/worksheets/sheet1.xml" => parts["xl/worksheets/sheet1.xml"].sub('min="1" max="1"', 'min="2" max="5" style="1"'))
+      written, = saved(wide) { |book| book.set_column_width("Data", 3, 12).set_column_width("Data", 9, 30.5).set_column_width("Data", 1, 8).set_column_width("Data", 3, 14).set_column_width("Notes", 2, 20) }
+      sheets = %w[1 2].map { |number| written["xl/worksheets/sheet#{number}.xml"] }
+      expect(sheets.first.scan(/<col [^>]*/).map { |column| column.scan(/(?:min|max|width)='([^']*)'/).flatten }).to eq([%w[1 1 8.0], %w[2 2 24.5], %w[3 3 14.0], %w[4 5 24.5], %w[9 9 30.5]])
+      expect(sheets.first.scan("style='1'").length).to eq(3)
+      expect(sheets.first).to include("</sheetViews><sheetFormatPr defaultRowHeight='15' x14ac:dyDescent='0.25'/><cols>")
+      expect(sheets.last).to include("<cols><col min='2' max='2' width='20.0' customWidth='1'/></cols><sheetData/>")
+      expect { Lesath::Workbook.new.add_sheet("A").set_column_width("A", 0, 1) }.to raise_error(Lesath::Error, /range/)
+      [-1, 256, "9", Float::NAN].each { |width| expect { Lesath::Workbook.new.add_sheet("A").set_column_width("A", 1, width) }.to raise_error(Lesath::Error, /width/) }
     end
 
     it "does not drop formatting on the way to ODS" do

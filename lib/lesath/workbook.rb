@@ -25,6 +25,9 @@ module Lesath
     MAX_CELLS = 100_000
     MAX_SHEETS = 200
     MAX_TEXT = 32_767
+    EPOCH = Date.new(1899, 12, 30)
+    EPOCH_1904 = Date.new(1904, 1, 1)
+    LAST_DAY = 2_958_465 # 9999-12-31
     INVALID_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/
 
     attr_reader :source_format
@@ -53,9 +56,15 @@ module Lesath
       @sheets.fetch(sheet) { raise Error, "unknown sheet: #{sheet}" }[[row, column]]
     end
 
-    def set(sheet, row, column, value = nil, formula: nil)
+    # A Date or Time becomes the number that spreadsheets store for it. The format is a number
+    # format code, such as "0.00%"; without one, a cell keeps its own, and a date gets a date format.
+    def set(sheet, row, column, value = nil, formula: nil, format: nil)
       cells = @sheets.fetch(sheet) { raise Error, "unknown sheet: #{sheet}" }
       raise Error, "cell coordinates out of range" unless row.is_a?(Integer) && row.between?(1, MAX_ROWS) && column.is_a?(Integer) && column.between?(1, MAX_COLUMNS)
+      if value.is_a?(Date) || value.is_a?(Time)
+        format ||= value.is_a?(Date) && !value.is_a?(DateTime) ? "yyyy-mm-dd" : "yyyy-mm-dd hh:mm:ss" unless date_format?(number_format(sheet, row, column))
+        value = serial(value)
+      end
       raise Error, "unsupported cell value" unless value.nil? || value.is_a?(String) || value == true || value == false || value.is_a?(CellError) || value.is_a?(Integer) || (value.is_a?(Float) && value.finite?)
       raise Error, "integer exceeds spreadsheet precision" if value.is_a?(Integer) && value.abs > 999_999_999_999_999
       raise Error, "invalid formula" if formula && (!formula.is_a?(String) || formula.empty?)
@@ -63,8 +72,22 @@ module Lesath
       formula = xml_text(formula) if formula
       raise Error, "cell text exceeds 32767 UTF-16 units" if value.is_a?(String) && value.length > MAX_TEXT / 2 && value.encode("UTF-16LE").bytesize / 2 > MAX_TEXT
       raise Error, "too many cells" if !cells.key?([row, column]) && cell_count >= MAX_CELLS
+      if format
+        raise Error, "invalid number format" unless format.is_a?(String) && format.length.between?(1, 255)
+        (self.source ||= XLSX::Source.blank).format(sheet, row, column, xml_text(format))
+      end
 
       value.nil? && formula.nil? ? cells.delete([row, column]) : cells[[row, column]] = Cell.new(value:, formula:)
+      self
+    end
+
+    # The width of a column in characters of the default font. Excel shows #### for a date that does not fit.
+    def set_column_width(sheet, column, width)
+      raise Error, "unknown sheet: #{sheet}" unless @sheets.key?(sheet)
+      raise Error, "cell coordinates out of range" unless column.is_a?(Integer) && column.between?(1, MAX_COLUMNS)
+      raise Error, "invalid column width" unless width.is_a?(Numeric) && width.real? && width >= 0 && width <= 255
+
+      XLSX.resize_column((self.source ||= XLSX::Source.blank).layouts[sheet] ||= XLSX::Layout.blank, column, width)
       self
     end
 
@@ -85,12 +108,38 @@ module Lesath
       source ? source.number_format(sheet, row, column) : "General"
     end
 
+    # The Date of a cell with a date format, or the Time if it has a time of day.
+    # Nil for other cells. A spreadsheet has no time zones, so the time is a local one.
+    def date(sheet, row, column)
+      number = cell(sheet, row, column)&.value
+      return unless number.is_a?(Numeric) && date_format?(number_format(sheet, row, column))
+      milliseconds = (number * 86_400_000).round
+      days, milliseconds = milliseconds.divmod(86_400_000)
+      # Spreadsheets count a February 29 in 1900, which did not exist.
+      return if days.negative? || days > LAST_DAY || (!date1904? && [0, 60].include?(days))
+      day = date1904? ? EPOCH_1904 + days : EPOCH + days + (days < 60 ? 1 : 0)
+      return day if milliseconds.zero?
+      Time.new(day.year, day.month, day.day, milliseconds / 3_600_000, milliseconds / 60_000 % 60, Rational(milliseconds % 60_000, 1000))
+    end
+
     # Whether date serials count from 1904 instead of 1900.
     def date1904? = source ? source.date1904 : false
 
     def cell_count = @sheets.values.sum(&:size)
 
     private
+
+    def serial(value)
+      days = Date.new(value.year, value.month, value.day) - (date1904? ? EPOCH_1904 : EPOCH)
+      days -= 1 if !date1904? && days < 61
+      raise Error, "date out of range" unless days.between?(date1904? ? 0 : 1, LAST_DAY)
+      return days.to_i unless value.respond_to?(:hour)
+      seconds = value.sec + (value.is_a?(Time) ? value.subsec : value.sec_fraction)
+      (days + Rational(value.hour * 3600 + value.min * 60 + seconds, 86_400)).to_f
+    end
+
+    # Letters of a date outside quoted text, escaped characters, and brackets such as [Red].
+    def date_format?(code) = code.to_s.gsub(/"[^"]*"|[\\_*].|\[(?![hms]+\])[^\]]*\]/i, "").match?(/[ymdhs]/i)
 
     def xml_text(value)
       text = value.encode(Encoding::UTF_8)

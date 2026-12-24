@@ -34,8 +34,8 @@ frozen names. There is no public sheet rename or removal method.
 
 ## Set and read cells
 
-`set(sheet, row, column, value = nil, formula: nil)` creates or replaces a cell
-and returns the workbook. Coordinates are integer row and column numbers,
+`set(sheet, row, column, value = nil, formula: nil, format: nil)` creates or
+replaces a cell and returns the workbook. Coordinates are integer row and column numbers,
 both starting at 1.
 
 ```ruby
@@ -57,13 +57,12 @@ book.cell_count          # => 4
 | `Integer` | Integer within the 15-digit precision limit |
 | Finite `Float` | Numeric cell |
 | `true` or `false` | Boolean cell |
+| `Date`, `Time`, or `DateTime` | Number with a [date format](#dates-and-number-formats) |
 | `Lesath::CellError` | Error result of an XLSX formula, such as `Lesath::CellError.new("#N/A")` |
 | `nil`, without a formula | Remove the cell |
 
-`Date`, `Time`, `BigDecimal`, arbitrary objects, and non-finite floats are not
-accepted. Convert data explicitly at your application's boundary. A date in an
-XLSX file is a number of days, and only its [number format](#number-formats)
-tells it from other numbers.
+`BigDecimal`, arbitrary objects, and non-finite floats are not accepted. Convert
+data explicitly at your application's boundary.
 
 Cells are immutable `Lesath::Cell` values with `value` and `formula` readers.
 Stored strings and formula text are frozen. To change a cell, call `set`
@@ -109,20 +108,45 @@ end
 cells. An empty sheet is preserved when you write a workbook, but exporting
 a workbook with no sheets raises `Lesath::Error`.
 
-## Number formats
+## Dates and number formats
 
-`number_format(sheet, row, column)` returns the format code of a cell from an
-XLSX file, `"General"` for a cell without one, and `nil` when the code depends
-on the language of the application that shows it:
+A spreadsheet stores a date as a number of days, and only the number format of
+the cell tells it from other numbers. `set` converts a date and gives the cell a
+date format if it has none. `date` converts it back:
 
 ```ruby
-book = Lesath.read("orders.xlsx")
-book.cell("Orders", 2, 1).value     # => 45000
-book.number_format("Orders", 2, 1)  # => "yyyy-mm-dd"
-
-epoch = book.date1904? ? Date.new(1904, 1, 1) : Date.new(1899, 12, 30)
-epoch + 45_000 # => 2023-03-15
+book.set("Sales", 2, 1, Date.new(2026, 12, 25))
+book.cell("Sales", 2, 1).value    # => 46381
+book.number_format("Sales", 2, 1) # => "yyyy-mm-dd"
+book.date("Sales", 2, 1)          # => #<Date: 2026-12-25>
 ```
+
+`date` returns a `Date`, a local `Time` if the cell has a time of day, or `nil` if
+the cell is not a date. Cells have no time zone: Lesath stores the clock time of
+the `Time` that you pass. Dates range from 1900-01-01 to 9999-12-31.
+
+Pass `format:` to choose the format of a number or date yourself. The other
+styles of the cell stay as they are:
+
+```ruby
+book.set("Sales", 2, 2, 0.256, format: "0.0%")
+book.set("Sales", 2, 3, 1234.5, format: "#,##0.00")
+```
+
+Lesath does not check that a format code makes sense. Try a new code in the
+application that opens the file. Workbooks with number formats can only be
+written to XLSX.
+
+New columns are about eight characters wide, and Excel shows `####` for a date
+that does not fit. Set a width in characters, up to 255:
+
+```ruby
+book.set_column_width("Sales", 1, 12)
+```
+
+`number_format(sheet, row, column)` returns the format code of a cell, `"General"`
+for a cell without one, and `nil` when the code depends on the language of the
+application that shows it. `date` returns `nil` for those cells too.
 
 `date1904?` is true for workbooks that count days from 1904, which older versions
 of Excel for Mac wrote.

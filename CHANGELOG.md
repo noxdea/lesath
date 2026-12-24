@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `Workbook#set` accepts `Date`, `Time`, and `DateTime` values, and a number format
+  through `format:`. New and existing XLSX files are written with them.
+- `Workbook#date` returns the date or time of a cell with a date format.
+- `Workbook#set_column_width` sets the width of a column in XLSX files.
+
 ## [0.1.1] - 2026-12-24
 
 ### Added
