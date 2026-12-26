@@ -9,8 +9,9 @@ Lesath reads and writes a strict subset of XLSX and ODS workbooks. It preserves
 supported content and rejects features it cannot preserve. Use it for controlled
 spreadsheet interchange where unsupported content must produce an error.
 
-XLSX workbooks keep their formatting when you edit and save them. Workbooks with
-drawings, comments, or tables, and formatted ODS files, are rejected. Check [compatibility and limits](compatibility.html) before using
+XLSX workbooks keep their formatting, charts, images, comments, and tables when
+you edit and save them. Workbooks with pivot tables or macros, and formatted ODS
+files, are rejected. Check [compatibility and limits](compatibility.html) before using
 Lesath with existing files.
 
 **On this page**

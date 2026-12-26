@@ -34,8 +34,8 @@ from Arabic *lasʿa*, “sting.”
 - Store strings, finite numbers, booleans, and same-format formula text with a
   cached scalar value.
 - Open, edit, and save workbooks that Excel wrote: styles, column widths, merged
-  cells, frozen panes, conditional formats, rich text, and defined names stay
-  as they were.
+  cells, frozen panes, conditional formats, rich text, defined names, charts, images, comments, and
+  tables stay as they were.
 - Write and read dates, and set the number format of a cell, such as `0.0%`, and the width of a column in XLSX files.
 - Keep leading, trailing, and repeated spaces, tabs, and line breaks in strings.
 - Convert supported scalar workbooks between XLSX and ODS without translating formulas.
@@ -93,8 +93,9 @@ that it fills until its formula changes, but Lesath cannot create one. Callers m
 inputs change. Without formulas, supported cells can be written to either format.
 
 XLSX formatting is written back unchanged, not interpreted, except for number
-formats. Only number formats and column widths can be created, and none of it can be written to ODS. Drawings, charts, images,
-comments, tables, pivot tables, macros, external workbooks, and
+formats. Only number formats and column widths can be created, and none of it can be written to ODS. Charts, images,
+comments, and tables are kept as they are, and a file whose table has another
+header than before is not written. Pivot tables, chart sheets, form controls, macros, external workbooks, and
 other unsupported package parts are rejected on import with
 `Lesath::UnsupportedFeature`, and so is any formatting in an ODS file. ODS strings with carriage returns are also
 rejected on export, because ODS has no markup for them. Invalid ZIP packages,

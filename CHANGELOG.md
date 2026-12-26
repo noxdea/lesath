@@ -13,6 +13,8 @@
   cells, can be opened, edited, and saved. They were rejected.
 - XLSX files with formulas that have no calculated value, as openpyxl writes
   them, can be opened. The value of such a cell is `nil`.
+- XLSX files with charts, images, shapes, comments, or tables can be opened and
+  saved, and these parts stay as they were. They were rejected.
 
 ### Fixed
 

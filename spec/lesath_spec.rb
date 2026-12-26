@@ -493,7 +493,7 @@ RSpec.describe Lesath do
     it "still rejects content it would lose and data that does not fit together" do
       sheet = "xl/worksheets/sheet1.xml"; rels = "xl/worksheets/_rels/sheet1.xml.rels"; strings = "xl/sharedStrings.xml"
       cases = {
-        "a drawing" => [rels, ->(xml) { xml.sub("printerSettings\"", "drawing\"") }, Lesath::UnsupportedFeature, /drawing/],
+        "a form control" => [rels, ->(xml) { xml.sub("printerSettings\"", "ctrlProp\"") }, Lesath::UnsupportedFeature, /ctrlProp/],
         "a missing link" => [rels, ->(xml) { xml.sub("rId2", "rId9") }, Lesath::InvalidPackage, /relationship/],
         "a part outside the package" => [rels, ->(xml) { xml.sub("../printerSettings/", "../../../../etc/") }, Lesath::UnsupportedFeature, /part name/],
         "a data table" => [sheet, ->(xml) { xml.sub('<f ca="1">', '<f t="dataTable" ref="D3">') }, Lesath::UnsupportedFeature, /dataTable/],
@@ -508,6 +508,50 @@ RSpec.describe Lesath do
         cases.each do |label, (name, edit, error, message)|
           expect { open_parts(parts.merge(name => edit.call(parts[name]))) { nil } }.to raise_error(error, message), label
         end
+      end
+    end
+
+    describe "drawings, comments, and tables" do
+      let(:kept) do
+        { "xl/drawings/drawing1.xml" => %(<xdr:wsDr xmlns:xdr="urn:xdr"/>), "xl/drawings/drawing2.xml" => %(<xdr:wsDr xmlns:xdr="urn:xdr"/>),
+          "xl/drawings/_rels/drawing1.xml.rels" => relationships(["rId1", "#{rel}/chart", "../charts/chart1.xml"], ["rId2", "#{rel}/image", "../media/image1.png"], ["rId3", "#{rel}/hyperlink", "#Notes!A1"]),
+          "xl/drawings/_rels/drawing2.xml.rels" => relationships(["rId1", "#{rel}/image", "../media/image1.png"]),
+          "xl/drawings/vmlDrawing1.vml" => "<xml><br></xml>", "xl/charts/chart1.xml" => %(<c:chart xmlns:c="urn:c"/>), "xl/media/image1.png" => "\x89PNG\xFF".b,
+          "xl/comments1.xml" => %(<comments xmlns="#{main}"/>), "xl/tables/table1.xml" => %(<table xmlns="#{main}" id="1" name="T" ref="A1:B3"><tableColumns count="2"><tableColumn id="1" name="Date"/><tableColumn id="2" name="two  spaces"/></tableColumns></table>) }
+      end
+      let(:drawn_parts) do
+        types = { "drawings/drawing1.xml" => "application/vnd.openxmlformats-officedocument.drawing+xml", "drawings/drawing2.xml" => "application/vnd.openxmlformats-officedocument.drawing+xml",
+                  "charts/chart1.xml" => "application/vnd.openxmlformats-officedocument.drawingml.chart+xml", "comments1.xml" => "#{spreadsheet}.comments+xml", "tables/table1.xml" => "#{spreadsheet}.table+xml" }
+        overrides = types.map { |part, type| %(<Override PartName="/xl/#{part}" ContentType="#{type}"/>) }.join
+        defaults = %(<Default Extension="png" ContentType="image/png"/><Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>)
+        parts.merge(kept,
+                    "[Content_Types].xml" => parts["[Content_Types].xml"].sub("</Types>", "#{defaults}#{overrides}</Types>"),
+                    "xl/worksheets/sheet1.xml" => parts["xl/worksheets/sheet1.xml"].sub("</worksheet>", %(<drawing r:id="rId3"/><legacyDrawing r:id="rId4"/><tableParts count="1"><tablePart r:id="rId6"/></tableParts></worksheet>)),
+                    "xl/worksheets/sheet2.xml" => %(<worksheet xmlns="#{main}" xmlns:r="#{rel}"><sheetData/><drawing r:id="rId1"/></worksheet>),
+                    "xl/worksheets/_rels/sheet2.xml.rels" => relationships(["rId1", "#{rel}/drawing", "../drawings/drawing2.xml"]),
+                    "xl/worksheets/_rels/sheet1.xml.rels" => parts["xl/worksheets/_rels/sheet1.xml.rels"].sub("</Relationships>", relationships(
+                      ["rId3", "#{rel}/drawing", "../drawings/drawing1.xml"], ["rId4", "#{rel}/vmlDrawing", "../drawings/vmlDrawing1.vml"], ["rId5", "#{rel}/comments", "../comments1.xml"], ["rId6", "#{rel}/table", "../tables/table1.xml"]
+                    )[/<Relationship .*/m]))
+      end
+
+      it "keeps them as they were" do
+        written, book = saved(drawn_parts) { |edited| edited.set("Data", 2, 1, 46_000) }
+        expect(book.cell("Data", 2, 1).value).to eq(46_000)
+        kept.each { |name, bytes| expect(written[name].b).to eq(bytes.b), name }
+        expect(written["xl/worksheets/sheet1.xml"]).to include("<drawing r:id='rId3'/>", "<tablePart r:id='rId6'/>")
+        expect(written["xl/worksheets/_rels/sheet1.xml.rels"]).to include("/xl/drawings/drawing1.xml", "/xl/tables/table1.xml", "/xl/comments1.xml")
+        expect(written["[Content_Types].xml"]).to include("/xl/media/image1.png").and(satisfy { |xml| !xml.include?("/xl/drawings/_rels") })
+      end
+
+      it "does not write a table whose header cells differ from its columns" do
+        expect { saved(drawn_parts) { |book| book.set("Data", 1, 2, "Total") } }.to raise_error(Lesath::UnsupportedFeature, /header of a table: B1/)
+        drawn_parts["xl/tables/table1.xml"] = drawn_parts["xl/tables/table1.xml"].sub("ref=", 'headerRowCount="0" ref=')
+        expect(saved(drawn_parts) { |book| book.set("Data", 1, 2, "Total") }.last.cell("Data", 1, 2).value).to eq("Total")
+      end
+
+      it "rejects parts that a drawing uses but Lesath does not know" do
+        drawn_parts["xl/drawings/_rels/drawing1.xml.rels"] = relationships(["rId1", "#{rel}/package", "../charts/chart1.xml"])
+        expect { open_parts(drawn_parts) { nil } }.to raise_error(Lesath::UnsupportedFeature, /package/)
       end
     end
 

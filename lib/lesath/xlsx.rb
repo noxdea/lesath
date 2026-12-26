@@ -27,15 +27,41 @@ module Lesath
     WORKBOOK_PARTS = {
       METADATA_REL => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml",
       STYLES_REL => "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml",
-      "#{DOC_REL}/theme" => "application/vnd.openxmlformats-officedocument.theme+xml"
+      "#{DOC_REL}/theme" => "application/vnd.openxmlformats-officedocument.theme+xml",
+      "http://schemas.microsoft.com/office/2017/10/relationships/person" => "application/vnd.ms-excel.person+xml"
     }.freeze
     # Shared strings become the text of their cells, and Excel rebuilds the calculation chain.
     READ_PARTS = {
       STRINGS_REL => "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml",
       CALC_REL => "application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"
     }.freeze
-    SHEET_PARTS = {"#{DOC_REL}/printerSettings" => "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"}.freeze
-    KEPT_NAME = %r{\A(?:docProps|xl|xl/theme|xl/printerSettings)/[A-Za-z0-9_.-]+\.(?:xml|bin|jpeg|png|wmf|emf)\z}
+    TABLE_REL = "#{DOC_REL}/table"
+    SHEET_PARTS = {
+      "#{DOC_REL}/printerSettings" => "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings",
+      "#{DOC_REL}/drawing" => "application/vnd.openxmlformats-officedocument.drawing+xml",
+      "#{DOC_REL}/vmlDrawing" => "application/vnd.openxmlformats-officedocument.vmlDrawing",
+      "#{DOC_REL}/comments" => "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml",
+      "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment" => "application/vnd.ms-excel.threadedcomments+xml",
+      TABLE_REL => "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"
+    }.freeze
+    # What drawings and charts refer to.
+    DRAWING_PARTS = {
+      "#{DOC_REL}/image" => {"png" => "image/png", "jpeg" => "image/jpeg", "jpg" => "image/jpeg", "gif" => "image/gif", "bmp" => "image/bmp", "tiff" => "image/tiff",
+                             "tif" => "image/tiff", "svg" => "image/svg+xml", "wmf" => "image/x-wmf", "emf" => "image/x-emf"},
+      "#{DOC_REL}/chart" => "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+      "#{DOC_REL}/chartUserShapes" => "application/vnd.openxmlformats-officedocument.drawingml.chartshapes+xml",
+      "#{DOC_REL}/themeOverride" => "application/vnd.openxmlformats-officedocument.themeOverride+xml",
+      "#{DOC_REL}/diagramData" => "application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml",
+      "#{DOC_REL}/diagramLayout" => "application/vnd.openxmlformats-officedocument.drawingml.diagramLayout+xml",
+      "#{DOC_REL}/diagramQuickStyle" => "application/vnd.openxmlformats-officedocument.drawingml.diagramStyle+xml",
+      "#{DOC_REL}/diagramColors" => "application/vnd.openxmlformats-officedocument.drawingml.diagramColors+xml",
+      "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" => "application/vnd.ms-office.drawingml.diagramDrawing+xml",
+      "http://schemas.microsoft.com/office/2011/relationships/chartStyle" => "application/vnd.ms-office.chartstyle+xml",
+      "http://schemas.microsoft.com/office/2011/relationships/chartColorStyle" => "application/vnd.ms-office.chartcolorstyle+xml",
+      "http://schemas.microsoft.com/office/2014/relationships/chartEx" => "application/vnd.ms-office.chartex+xml"
+    }.freeze
+    KEPT_NAME = %r{\A(?:docProps|xl(?:/(?:theme|printerSettings|drawings|charts|media|comments|threadedComments|persons|tables|diagrams))?)/
+                   [A-Za-z0-9_.-]+\.(?:xml|bin|vml|png|jpe?g|gif|bmp|tiff?|svg|wmf|emf)\z}x
 
     ROW_ATTRIBUTES = %w[r spans s customFormat ht hidden customHeight outlineLevel collapsed thickTop thickBot ph].freeze
     MAX_FORMULA = 8_192
@@ -55,10 +81,11 @@ module Lesath
     Relationship = Struct.new(:id, :type, :target, :mode)
 
     # What surrounds the cells of a sheet, and what a cell has besides its value:
-    # style indexes, the markup of rich text, and the attributes of array formulas, all by [row, column].
-    Layout = Struct.new(:open, :before, :data, :after, :close, :state, :rows, :styles, :strings, :arrays, :relationships, keyword_init: true) do
+    # style indexes, the markup of rich text, the attributes of array formulas,
+    # and the column names of tables, all by [row, column].
+    Layout = Struct.new(:open, :before, :data, :after, :close, :state, :rows, :styles, :strings, :arrays, :headers, :relationships, keyword_init: true) do
       def self.blank = new(open: "<worksheet xmlns='#{MAIN}'>", before: "", data: "", after: "", close: "</worksheet>",
-                           rows: {}, styles: {}, strings: {}, arrays: {}, relationships: [])
+                           rows: {}, styles: {}, strings: {}, arrays: {}, headers: {}, relationships: [])
       def plain? = [before, after, rows, styles, strings, arrays, relationships].all?(&:empty?) && state.nil?
     end
 
@@ -139,6 +166,7 @@ module Lesath
         end
         book.add_sheet(name)
         parse_sheet(part(parts, target, "sheet part"), book, name, layout, context)
+        layout.relationships.each { |rel| table_headers(parts.fetch(rel.target.delete_prefix("/")), book, name, layout) if rel.type == TABLE_REL }
         source.layouts[name] = layout
       end
       raise UnsupportedFeature, "unused workbook relationship" unless targets.empty?
@@ -168,7 +196,10 @@ module Lesath
         rels = source.layout(name).relationships
         parts["xl/worksheets/_rels/sheet#{index + 1}.xml.rels"] = relationships_xml(rels) unless rels.empty?
       end
-      source.parts.each { |name, (bytes, type)| parts[name] = bytes; types[name] = type }
+      source.parts.each do |name, (bytes, type)|
+        parts[name] = bytes
+        types[name] = type unless type == RELS_TYPE
+      end
       unless source.added.empty?
         name = styles.target.delete_prefix("/")
         parts[name] = styles_xml(parts.fetch(name, STYLES), source.added)
@@ -204,14 +235,41 @@ module Lesath
     def keep(relationships, supported, parts, source, types)
       relationships.map do |rel|
         type = supported.fetch(rel.type) { raise UnsupportedFeature, "unsupported relationship: #{rel.type}" }
-        raise UnsupportedFeature, "unsupported part name: #{rel.target}" if rel.mode == "External" || !rel.target.match?(KEPT_NAME) || types.key?(rel.target)
+        raise UnsupportedFeature, "unsupported part name: #{rel.target}" if rel.mode == "External" || !rel.target.match?(KEPT_NAME)
         type = type.fetch(rel.target[/[^.]+\z/]) { raise UnsupportedFeature, "unsupported part name: #{rel.target}" } if type.is_a?(Hash)
+        kept = Relationship.new(rel.id, rel.type, "/#{rel.target}")
+        next kept if types[rel.target] == type && type.start_with?("image/") # Drawings can share an image.
+        raise UnsupportedFeature, "part is used twice: #{rel.target}" if types.key?(rel.target)
         bytes = part(parts, rel.target, rel.target)
         Package.xml(bytes) if rel.target.end_with?(".xml")
         types[rel.target] = type
         source.parts[rel.target] = [bytes, type]
-        Relationship.new(rel.id, rel.type, "/#{rel.target}")
+        keep_linked(rel.target, parts, source, types)
+        kept
       end
+    end
+
+    # A kept part stays where it is, so its relationships stay as they are too.
+    def keep_linked(target, parts, source, types)
+      folder, name = File.split(target)
+      rels_name = "#{folder}/_rels/#{name}.rels"
+      return unless parts.key?(rels_name)
+
+      types[rels_name] = RELS_TYPE
+      source.parts[rels_name] = [parts[rels_name], RELS_TYPE]
+      keep(relationships(parts[rels_name], folder).reject { |rel| rel.type == LINK_REL }, DRAWING_PARTS, parts, source, types)
+    end
+
+    # Excel repairs a file in which a table has other column names than its header cells.
+    def table_headers(bytes, book, name, layout)
+      root = Package.xml(bytes)
+      reference = root["", "ref"].to_s.match(/\A([A-Z]{1,3})([1-9]\d{0,6})(?::|\z)/)
+      raise InvalidPackage, "invalid table" unless root.namespace == MAIN && root.name == "table" && reference
+      return if root["", "headerRowCount"] == "0"
+
+      row, first = reference[2].to_i, column_number(reference[1])
+      columns = root.elements.find { |element| element.name == "tableColumns" }&.elements.to_a
+      columns.each_index { |index| layout.headers[[row, first + index]] = book.cell(name, row, first + index) }
     end
 
     def numbered(relationships, first)
@@ -694,6 +752,9 @@ module Lesath
     def sheet_xml(book, name)
       layout = (book.source || Source.blank).layout(name)
       xml = +"#{Package::DECLARATION}#{layout.open}#{layout.before}"
+      layout.headers.each do |(row, column), header|
+        raise UnsupportedFeature, "cannot change the header of a table: #{reference(row, column)}" unless book.cell(name, row, column) == header
+      end
       previous = nil
       sheet_entries(book, name, layout).each do |row, column, cell|
         raise UnsupportedFeature, "xlsx formula must start with =" if cell&.formula && !cell.formula.start_with?("=")

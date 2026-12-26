@@ -52,8 +52,12 @@ calculate all formulas when it opens the file.
 
 ## Unsupported features
 
-XLSX files with drawings, charts, images, comments, tables, pivot tables,
-macros, external workbooks, embedded objects, signatures, or
+XLSX files keep their charts, images, shapes, comments, and tables, but Lesath
+does not read them. A chart shows new values once Excel opens the file. The
+header cells of a table repeat its column names, so writing a workbook in which
+they changed raises `Lesath::UnsupportedFeature`.
+
+XLSX files with pivot tables, chart sheets, form controls, macros, external workbooks, embedded objects, signatures, or
 encryption are rejected. ODS files with any style, date or time value, merged
 cell, or other content outside the table above are rejected, as are populated
 rows or cells with repetition attributes.
