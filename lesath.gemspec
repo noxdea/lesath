@@ -17,7 +17,7 @@ Gem::Specification.new do |spec|
   spec.metadata["source_code_uri"] = "#{spec.homepage}/tree/main"
   spec.metadata["changelog_uri"] = "#{spec.homepage}/blob/main/CHANGELOG.md"
   spec.metadata["rubygems_mfa_required"] = "true"
-  spec.files = Dir.chdir(__dir__) { Dir["lib/**/*", "README.md", "CHANGELOG.md", "LICENSE.txt", "docs/adr/*.md"].select { |path| File.file?(path) } }
+  spec.files = Dir.chdir(__dir__) { Dir["{lib,sig}/**/*", "README.md", "CHANGELOG.md", "LICENSE.txt", "docs/adr/*.md"].select { |path| File.file?(path) } }
   spec.require_paths = ["lib"]
   spec.add_dependency "rexml", "~> 3.3"
   spec.add_dependency "rubyzip", "~> 3.0"
