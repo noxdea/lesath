@@ -489,7 +489,7 @@ module Lesath
       TEXTAFTER TEXTBEFORE TEXTJOIN TEXTSPLIT TOCOL TOROW TRANSLATE TRIMRANGE UNICHAR UNICODE UNIQUE VALUETOTEXT VAR.P
       VAR.S VSTACK WEBSERVICE WEIBULL.DIST WRAPCOLS WRAPROWS XLOOKUP XMATCH XOR Z.TEST
     ].to_h { |name| [name, "_xlfn.#{name}"] }.merge("FILTER" => "_xlfn._xlws.FILTER", "SORT" => "_xlfn._xlws.SORT").freeze
-    FUNCTION_NAME = /"[^"]*"|'[^']*'|\[[^\]]*\]|(?<![\p{L}\p{N}_.\\])[A-Z][A-Z0-9.]*(?=\()/i
+    FUNCTION_NAME = /"[^"]*"|'[^']*'|\[[^\]]*\]|(?<![\p{L}\p{N}_.\\])[A-Za-z][A-Za-z0-9.]*(?=\()/ # Ignoring case makes this ten times slower.
 
     def prefix_functions(text) = text.gsub(FUNCTION_NAME) { |name| NEW_FUNCTIONS.fetch(name.upcase, name) }
 
