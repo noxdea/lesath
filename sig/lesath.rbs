@@ -1,0 +1,62 @@
+module Lesath
+  VERSION: String
+
+  type value = String | Integer | Float | bool | CellError
+
+  def self.read: (String path, ?format: (:xlsx | :ods)?) -> Workbook
+  def self.write: (Workbook workbook, String path, ?format: (:xlsx | :ods)?) -> void
+
+  class Error < StandardError
+  end
+
+  class UnsupportedFeature < Error
+  end
+
+  class InvalidPackage < Error
+  end
+
+  class Cell < Data
+    attr_reader value: value?
+    attr_reader formula: String?
+
+    def self.new: (value: value?, formula: String?) -> Cell
+                | (value? value, String? formula) -> Cell
+    def self.[]: (value: value?, formula: String?) -> Cell
+               | (value? value, String? formula) -> Cell
+  end
+
+  class CellError < Data
+    CODES: Array[String]
+
+    attr_reader code: String
+
+    def self.new: (code: String) -> CellError
+                | (String code) -> CellError
+    def self.[]: (code: String) -> CellError
+               | (String code) -> CellError
+    def to_s: () -> String
+  end
+
+  class Workbook
+    MAX_ROWS: Integer
+    MAX_COLUMNS: Integer
+    MAX_CELLS: Integer
+    MAX_SHEETS: Integer
+    MAX_TEXT: Integer
+
+    attr_reader source_format: Symbol?
+
+    def initialize: (?source_format: Symbol?) -> void
+    def sheet_names: () -> Array[String]
+    def add_sheet: (String | Symbol name) -> self
+    def cell: (String sheet, Integer row, Integer column) -> Cell?
+    def set: (String sheet, Integer row, Integer column, ?(value | Date | Time)? value, ?formula: String?, ?format: String?) -> self
+    def set_column_width: (String sheet, Integer column, Integer | Float | Rational width) -> self
+    def each_cell: (String sheet) { (Integer row, Integer column, Cell cell) -> void } -> self
+                 | (String sheet) -> Enumerator[[Integer, Integer, Cell], self]
+    def number_format: (String sheet, Integer row, Integer column) -> String?
+    def date: (String sheet, Integer row, Integer column) -> (Date | Time)?
+    def date1904?: () -> bool
+    def cell_count: () -> Integer
+  end
+end

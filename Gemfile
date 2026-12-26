@@ -3,4 +3,5 @@
 source "https://rubygems.org"
 gemspec
 gem "rake", "~> 13.0"
+gem "rbs", require: false
 gem "rspec", "~> 3.0"
