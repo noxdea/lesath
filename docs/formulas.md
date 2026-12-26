@@ -39,6 +39,12 @@ provide a non-`nil` result. Excel stores a formula that was filled down once and
 shares it; Lesath gives each cell its own text. Imported XLSX formulas without a cached scalar
 raise `Lesath::UnsupportedFeature`.
 
+XLSX files store functions that came after Excel 2007 with a prefix, such as
+`_xlfn.XLOOKUP`. Lesath adds it when it writes, and reads formulas as the file
+holds them. Write `LET`, `LAMBDA`, and the functions that take a `LAMBDA` as the
+file format does, for example `=_xlfn.LET(_xlpm.x,A1,_xlpm.x*2)`. A formula whose
+result spills into other cells is written as one that gives a single value.
+
 ## ODS formulas
 
 ODS uses OpenFormula syntax with the prefix `of:=` and its own reference
