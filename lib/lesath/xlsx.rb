@@ -471,6 +471,28 @@ module Lesath
       ) (?![\p{L}\p{N}_.\\(!])
     /x
 
+    # Functions newer than the file format. Excel reads them as unknown names without a prefix. LAMBDA
+    # and the functions that go with it are not here, because their parameters need a prefix as well.
+    NEW_FUNCTIONS = %w[
+      ACOT ACOTH AGGREGATE ARABIC ARRAYTOTEXT BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV BITAND
+      BITLSHIFT BITOR BITRSHIFT BITXOR CEILING.MATH CEILING.PRECISE CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT
+      CHISQ.TEST CHOOSECOLS CHOOSEROWS COMBINA CONCAT CONFIDENCE.NORM CONFIDENCE.T COT COTH COVARIANCE.P COVARIANCE.S
+      CSC CSCH DAYS DECIMAL DETECTLANGUAGE DROP ENCODEURL ERF.PRECISE ERFC.PRECISE EXPAND EXPON.DIST F.DIST F.DIST.RT
+      F.INV F.INV.RT F.TEST FILTERXML FLOOR.MATH FLOOR.PRECISE FORECAST.ETS FORECAST.ETS.CONFINT
+      FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT FORECAST.LINEAR FORMULATEXT GAMMA GAMMA.DIST GAMMA.INV
+      GAMMALN.PRECISE GAUSS GROUPBY HSTACK HYPGEOM.DIST IFNA IFS IMAGE IMCOSH IMCOT IMCSC IMCSCH IMPORTCSV IMPORTTEXT
+      IMSEC IMSECH IMSINH IMTAN ISFORMULA ISOWEEKNUM LOGNORM.DIST LOGNORM.INV MAXIFS MINIFS MODE.MULT MODE.SNGL MUNIT
+      NEGBINOM.DIST NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV NUMBERVALUE PDURATION PERCENTILE.EXC PERCENTILE.INC
+      PERCENTOF PERCENTRANK.EXC PERCENTRANK.INC PERMUTATIONA PHI PIVOTBY POISSON.DIST QUARTILE.EXC QUARTILE.INC
+      QUERYSTRING RANDARRAY RANK.AVG RANK.EQ REGEXEXTRACT REGEXREPLACE REGEXTEST RRI SEC SECH SEQUENCE SHEET SHEETS
+      SKEW.P SORTBY STDEV.P STDEV.S STOCKHISTORY SWITCH T.DIST T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST TAKE
+      TEXTAFTER TEXTBEFORE TEXTJOIN TEXTSPLIT TOCOL TOROW TRANSLATE TRIMRANGE UNICHAR UNICODE UNIQUE VALUETOTEXT VAR.P
+      VAR.S VSTACK WEBSERVICE WEIBULL.DIST WRAPCOLS WRAPROWS XLOOKUP XMATCH XOR Z.TEST
+    ].to_h { |name| [name, "_xlfn.#{name}"] }.merge("FILTER" => "_xlfn._xlws.FILTER", "SORT" => "_xlfn._xlws.SORT").freeze
+    FUNCTION_NAME = /"[^"]*"|'[^']*'|\[[^\]]*\]|(?<![\p{L}\p{N}_.\\])[A-Z][A-Z0-9.]*(?=\()/i
+
+    def prefix_functions(text) = text.gsub(FUNCTION_NAME) { |name| NEW_FUNCTIONS.fetch(name.upcase, name) }
+
     def move_formula(text, rows, columns)
       text.gsub(FORMULA_REFERENCE) do |found|
         match = Regexp.last_match
@@ -550,7 +572,7 @@ module Lesath
         when CellError then " t='e'"
         end
         xml << "<c #{attributes}#{type}>"
-        xml << "<f>#{Package.escape(cell.formula.delete_prefix("="))}</f>" if cell.formula
+        xml << "<f>#{Package.escape(prefix_functions(cell.formula.delete_prefix("=")))}</f>" if cell.formula
         case cell.value
         when String
           text = escape(cell.value)

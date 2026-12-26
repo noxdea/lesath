@@ -9,6 +9,11 @@
 - `Workbook#date` returns the date or time of a cell with a date format.
 - `Workbook#set_column_width` sets the width of a column in XLSX files.
 
+### Fixed
+
+- Formulas with functions such as `XLOOKUP`, `IFS`, and `NORM.DIST` are written
+  to XLSX files with the `_xlfn.` prefix that Excel needs. They were `#NAME?`.
+
 ## [0.1.1] - 2026-12-24
 
 ### Added

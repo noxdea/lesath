@@ -68,6 +68,26 @@ RSpec.describe Lesath do
     expect([book.cell("Data", 9, 9), book.cell("Data", 1, 1).value]).to eq([nil, 1])
   end
 
+  it "writes newer functions with the prefix that Excel needs" do
+    formulas = {
+      '=XLOOKUP(A1,B:B,C:C)+sum(ifs(A1>1,2))' => '=_xlfn.XLOOKUP(A1,B:B,C:C)+sum(_xlfn.IFS(A1>1,2))',
+      '=SORT(FILTER(A1:A3,B1:B3))' => '=_xlfn._xlws.SORT(_xlfn._xlws.FILTER(A1:A3,B1:B3))',
+      '="IFS("&\'IFS(1)\'!A1&T[IFS(1)]&MY.IFS(1)&XOR' => '="IFS("&\'IFS(1)\'!A1&T[IFS(1)]&MY.IFS(1)&XOR',
+      '=_xlfn.CONCAT(A1)&_xlfn.LET(_xlpm.x,1,_xlpm.x)' => '=_xlfn.CONCAT(A1)&_xlfn.LET(_xlpm.x,1,_xlpm.x)',
+      '=NORM.DIST(1,2,3,TRUE)-NORMDIST(1,2,3,TRUE)' => '=_xlfn.NORM.DIST(1,2,3,TRUE)-NORMDIST(1,2,3,TRUE)'
+    }
+    Dir.mktmpdir do |dir|
+      book = Lesath::Workbook.new.add_sheet("S")
+      formulas.each_key.with_index(1) { |formula, row| book.set("S", row, 1, 1, formula: formula) }
+      2.times do |pass|
+        path = File.join(dir, "functions-#{pass}.xlsx")
+        Lesath.write(book, path)
+        book = Lesath.read(path)
+        expect(book.each_cell("S").map { |_row, _column, cell| cell.formula }).to eq(formulas.values)
+      end
+    end
+  end
+
   it "rejects cross-format formula export" do
     Dir.mktmpdir do |dir|
       book = workbook
