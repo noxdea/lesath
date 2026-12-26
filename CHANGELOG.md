@@ -14,6 +14,8 @@
 
 - Formulas with functions such as `XLOOKUP`, `IFS`, and `NORM.DIST` are written
   to XLSX files with the `_xlfn.` prefix that Excel needs. They were `#NAME?`.
+- `A1#` and `@A1:A9` in formulas are written to XLSX files as the functions
+  that Excel stores for them.
 
 ## [0.1.1] - 2026-12-24
 

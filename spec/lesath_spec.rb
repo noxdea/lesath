@@ -73,6 +73,10 @@ RSpec.describe Lesath do
       '=XLOOKUP(A1,B:B,C:C)+sum(ifs(A1>1,2))' => '=_xlfn.XLOOKUP(A1,B:B,C:C)+sum(_xlfn.IFS(A1>1,2))',
       '=SORT(FILTER(A1:A3,B1:B3))' => '=_xlfn._xlws.SORT(_xlfn._xlws.FILTER(A1:A3,B1:B3))',
       '="IFS("&\'IFS(1)\'!A1&T[IFS(1)]&MY.IFS(1)&XOR' => '="IFS("&\'IFS(1)\'!A1&T[IFS(1)]&MY.IFS(1)&XOR',
+      '=SUM(A1#)+ROWS(\'My #1\'!$B$2#)&"A1#@B1"' => '=SUM(_xlfn.ANCHORARRAY(A1))+ROWS(_xlfn.ANCHORARRAY(\'My #1\'!$B$2))&"A1#@B1"',
+      '=@A1:A3+@INDEX(@B1:B3,(1+1))-SUM(@C1#,T[@x],T[[#This Row],[y]])' =>
+        '=_xlfn.SINGLE(A1:A3)+_xlfn.SINGLE(INDEX(_xlfn.SINGLE(B1:B3),(1+1)))-SUM(_xlfn.SINGLE(_xlfn.ANCHORARRAY(C1)),T[@x],T[[#This Row],[y]])',
+      '=IF(A1=#N/A,#REF!,@(A1:A3))' => '=IF(A1=#N/A,#REF!,_xlfn.SINGLE((A1:A3)))',
       '=_xlfn.CONCAT(A1)&_xlfn.LET(_xlpm.x,1,_xlpm.x)' => '=_xlfn.CONCAT(A1)&_xlfn.LET(_xlpm.x,1,_xlpm.x)',
       '=NORM.DIST(1,2,3,TRUE)-NORMDIST(1,2,3,TRUE)' => '=_xlfn.NORM.DIST(1,2,3,TRUE)-NORMDIST(1,2,3,TRUE)'
     }

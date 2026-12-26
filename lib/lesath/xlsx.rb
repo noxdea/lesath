@@ -474,7 +474,7 @@ module Lesath
     # Functions newer than the file format. Excel reads them as unknown names without a prefix. LAMBDA
     # and the functions that go with it are not here, because their parameters need a prefix as well.
     NEW_FUNCTIONS = %w[
-      ACOT ACOTH AGGREGATE ARABIC ARRAYTOTEXT BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV BITAND
+      ACOT ACOTH AGGREGATE ANCHORARRAY ARABIC ARRAYTOTEXT BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV BITAND
       BITLSHIFT BITOR BITRSHIFT BITXOR CEILING.MATH CEILING.PRECISE CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT
       CHISQ.TEST CHOOSECOLS CHOOSEROWS COMBINA CONCAT CONFIDENCE.NORM CONFIDENCE.T COT COTH COVARIANCE.P COVARIANCE.S
       CSC CSCH DAYS DECIMAL DETECTLANGUAGE DROP ENCODEURL ERF.PRECISE ERFC.PRECISE EXPAND EXPON.DIST F.DIST F.DIST.RT
@@ -485,13 +485,53 @@ module Lesath
       NEGBINOM.DIST NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV NUMBERVALUE PDURATION PERCENTILE.EXC PERCENTILE.INC
       PERCENTOF PERCENTRANK.EXC PERCENTRANK.INC PERMUTATIONA PHI PIVOTBY POISSON.DIST QUARTILE.EXC QUARTILE.INC
       QUERYSTRING RANDARRAY RANK.AVG RANK.EQ REGEXEXTRACT REGEXREPLACE REGEXTEST RRI SEC SECH SEQUENCE SHEET SHEETS
-      SKEW.P SORTBY STDEV.P STDEV.S STOCKHISTORY SWITCH T.DIST T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST TAKE
+      SINGLE SKEW.P SORTBY STDEV.P STDEV.S STOCKHISTORY SWITCH T.DIST T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST TAKE
       TEXTAFTER TEXTBEFORE TEXTJOIN TEXTSPLIT TOCOL TOROW TRANSLATE TRIMRANGE UNICHAR UNICODE UNIQUE VALUETOTEXT VAR.P
       VAR.S VSTACK WEBSERVICE WEIBULL.DIST WRAPCOLS WRAPROWS XLOOKUP XMATCH XOR Z.TEST
     ].to_h { |name| [name, "_xlfn.#{name}"] }.merge("FILTER" => "_xlfn._xlws.FILTER", "SORT" => "_xlfn._xlws.SORT").freeze
     FUNCTION_NAME = /"[^"]*"|'[^']*'|\[[^\]]*\]|(?<![\p{L}\p{N}_.\\])[A-Za-z][A-Za-z0-9.]*(?=\()/ # Ignoring case makes this ten times slower.
 
     def prefix_functions(text) = text.gsub(FUNCTION_NAME) { |name| NEW_FUNCTIONS.fetch(name.upcase, name) }
+
+    SPILLED = /
+      "[^"]*" | \[[^\]]*\] |
+      (?<![\p{L}\p{N}_.\\$!]) (?<cell>(?:(?:'(?:[^']|'')++'|[\p{L}_][\p{L}\p{N}_.]*+)!)?\$?[\p{L}_\\][\p{L}\p{N}_.\\$]*+)\# |
+      '(?:[^']|'')*+'
+    /x
+    IMPLICIT = /
+      (?<operand>(?:'(?:[^']|'')++'!)?[\p{L}\p{N}_.\\$:!]++|\{[^}]*\}) (?<call>(?=\())? |
+      "[^"]*" | '(?:[^']|'')*+' | \[[^\]]*\] | \s+ | .
+    /mx
+
+    # Files hold A1# and @A1:A9 as functions.
+    def name_operators(text)
+      return text unless text.match?(/[@#]/)
+
+      name_implicit(text.gsub(SPILLED) { |found| $~[:cell] ? "ANCHORARRAY(#{$~[:cell]})" : found })
+    end
+
+    # One pass, because a file may nest these thousands of times.
+    def name_implicit(text)
+      open = 0 # Operators that still wait for the end of their operand.
+      groups = []
+      named = text.gsub(IMPLICIT) do |found|
+        match = $~
+        case found
+        when "@" then open += 1; "SINGLE("
+        when "(" then groups << open; open = 0; found
+        when ")" then found + ")" * (groups.pop || 0)
+        when /\A\s/ then found
+        else
+          next found if open.zero? || match[:call]
+          return text unless match[:operand]
+
+          closed = found + ")" * open
+          open = 0
+          closed
+        end
+      end
+      open.zero? ? named : text
+    end
 
     def move_formula(text, rows, columns)
       text.gsub(FORMULA_REFERENCE) do |found|
@@ -572,7 +612,7 @@ module Lesath
         when CellError then " t='e'"
         end
         xml << "<c #{attributes}#{type}>"
-        xml << "<f>#{Package.escape(prefix_functions(cell.formula.delete_prefix("=")))}</f>" if cell.formula
+        xml << "<f>#{Package.escape(prefix_functions(name_operators(cell.formula.delete_prefix("="))))}</f>" if cell.formula
         case cell.value
         when String
           text = escape(cell.value)
