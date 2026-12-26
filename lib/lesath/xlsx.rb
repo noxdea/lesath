@@ -23,7 +23,9 @@ module Lesath
       "#{DOC_REL}/custom-properties" => "application/vnd.openxmlformats-officedocument.custom-properties+xml",
       "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" => {"jpeg" => "image/jpeg", "png" => "image/png", "wmf" => "image/x-wmf", "emf" => "image/x-emf"}
     }.freeze
+    METADATA_REL = "#{DOC_REL}/sheetMetadata"
     WORKBOOK_PARTS = {
+      METADATA_REL => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml",
       STYLES_REL => "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml",
       "#{DOC_REL}/theme" => "application/vnd.openxmlformats-officedocument.theme+xml"
     }.freeze
@@ -53,11 +55,11 @@ module Lesath
     Relationship = Struct.new(:id, :type, :target, :mode)
 
     # What surrounds the cells of a sheet, and what a cell has besides its value:
-    # style indexes and the markup of rich text, both by [row, column].
-    Layout = Struct.new(:open, :before, :data, :after, :close, :state, :rows, :styles, :strings, :relationships, keyword_init: true) do
+    # style indexes, the markup of rich text, and the attributes of array formulas, all by [row, column].
+    Layout = Struct.new(:open, :before, :data, :after, :close, :state, :rows, :styles, :strings, :arrays, :relationships, keyword_init: true) do
       def self.blank = new(open: "<worksheet xmlns='#{MAIN}'>", before: "", data: "", after: "", close: "</worksheet>",
-                           rows: {}, styles: {}, strings: {}, relationships: [])
-      def plain? = [before, after, rows, styles, strings, relationships].all?(&:empty?) && state.nil?
+                           rows: {}, styles: {}, strings: {}, arrays: {}, relationships: [])
+      def plain? = [before, after, rows, styles, strings, arrays, relationships].all?(&:empty?) && state.nil?
     end
 
     Source = Struct.new(:parts, :root, :workbook, :open, :before, :data, :after, :close, :layouts, :formats, :date1904, :added, keyword_init: true) do
@@ -88,7 +90,7 @@ module Lesath
 
     # What parsing the sheets of one file shares. Repeated strings and formulas can
     # unfold to far more text than the file holds, so the total is limited.
-    Context = Struct.new(:strings, :formats, :text_left) do
+    Context = Struct.new(:strings, :formats, :records, :text_left) do
       def spend(text)
         self.text_left -= text.bytesize
         raise InvalidPackage, "repeated text is too large" if text_left.negative?
@@ -118,7 +120,9 @@ module Lesath
       source.formats = number_formats(parts.fetch(styles.target)) if styles
       strings = read_rels.find { |rel| rel.type == STRINGS_REL }
       strings = strings ? shared_strings(part(parts, strings.target, "shared strings")) : []
-      context = Context.new(strings, source.formats, Package::MAX_TOTAL)
+      metadata = others.find { |rel| rel.type == METADATA_REL }
+      records = metadata ? Package.xml(parts.fetch(metadata.target)).elements.find { |element| element.name == "cellMetadata" }&.elements.to_a.length : 0
+      context = Context.new(strings, source.formats, records, Package::MAX_TOTAL)
       book = Workbook.new(source_format: :xlsx)
       targets = sheet_rels.to_h { |rel| [rel.id, rel.target] }
       sheets.each do |name, id, state|
@@ -395,7 +399,7 @@ module Lesath
     end
 
     def parse_cell(element, book, name, row_number, layout, context, formulas)
-      Package.check(element, MAIN, "c", attributes: [["", "r"], ["", "t"], ["", "s"]], children: [[MAIN, "f"], [MAIN, "v"], [MAIN, "is"]])
+      Package.check(element, MAIN, "c", attributes: [["", "r"], ["", "t"], ["", "s"], ["", "cm"]], children: [[MAIN, "f"], [MAIN, "v"], [MAIN, "is"]])
       elements = element.elements
       parts = elements.to_h { |child| [child.name, child] }
       raise InvalidPackage, "duplicate cell child" if parts.length != elements.length
@@ -417,6 +421,9 @@ module Lesath
       Package.check(value, MAIN, "v", attributes: [[Package::XML, "space"]], text: true) if value
       raise InvalidPackage, "conflicting cell values" if inline && value
       type = element["", "t"] || "n"
+      # Programs that do not calculate write formulas without a value. Excel fills it in when it opens the file.
+      type = "n" if formula && !value && !inline
+      value = nil if formula && type == "n" && value&.text == ""
       raise InvalidPackage, "missing inline string" if type == "inlineStr" && !inline
       raise InvalidPackage, "unexpected inline string" if type != "inlineStr" && inline
       raise UnsupportedFeature, "inline formula is not supported" if formula && inline
@@ -436,18 +443,32 @@ module Lesath
         CellError.new(value.text)
       else raise UnsupportedFeature, "unsupported cell type: #{type}"
       end
-      raise UnsupportedFeature, "formula requires a cached value" if formula && (!value || parsed.nil?)
-      book.set(name, row, column, parsed, formula: formula && "=#{shown_formula(formula_text(formula, row, column, context, formulas))}")
+      formula_shown = "=#{shown_formula(formula_text(formula, row, column, context, formulas))}" if formula
+      book.set(name, row, column, parsed, formula: formula_shown)
+      array = array_attributes(formula, reference, element["", "cm"], context)
+      layout.arrays[[row, column]] = [formula_shown, *array] if array
       layout.strings[[row, column]] = [parsed, markup] if markup
+    end
+
+    # The range that an array formula fills, and the record that says whether Excel resizes it.
+    def array_attributes(formula, reference, record, context)
+      array = formula && formula["", "t"] == "array"
+      raise UnsupportedFeature, "cell metadata without an array formula" if record && !array
+      return unless array
+
+      range = formula["", "ref"]
+      raise InvalidPackage, "invalid array range" unless range&.match?(/\A#{reference}(?::[A-Z]{1,3}[1-9]\d{0,6})?\z/)
+      raise InvalidPackage, "undefined cell metadata" unless record.nil? || (record.match?(/\A\d{1,9}\z/) && record.to_i.between?(1, context.records))
+      [range, record]
     end
 
     # A shared formula is written once, in its first cell, and moved to the others.
     def formula_text(element, row, column, context, formulas)
       # Excel sets "ca" by itself on formulas such as =TODAY().
-      Package.check(element, MAIN, "f", attributes: [["", "t"], ["", "ref"], ["", "si"], ["", "ca"]], text: true)
+      Package.check(element, MAIN, "f", attributes: [["", "t"], ["", "ref"], ["", "si"], ["", "ca"], ["", "aca"]], text: true)
       text = element.text
       kind = element["", "t"] || "normal"
-      raise UnsupportedFeature, "unsupported formula type: #{kind}" unless %w[normal shared].include?(kind)
+      raise UnsupportedFeature, "unsupported formula type: #{kind}" unless %w[normal shared array].include?(kind)
       if kind == "shared"
         index = element["", "si"] or raise InvalidPackage, "shared formula has no index"
         if text.empty?
@@ -689,8 +710,10 @@ module Lesath
         when TrueClass, FalseClass then " t='b'"
         when CellError then " t='e'"
         end
-        xml << "<c #{attributes}#{type}>"
-        xml << "<f>#{Package.escape(stored_formula(cell.formula.delete_prefix("=")))}</f>" if cell.formula
+        shown, range, record = layout.arrays[[row, column]]
+        range = record = nil unless shown == cell.formula
+        xml << "<c #{attributes}#{type}#{" cm='#{record}'" if record}>"
+        xml << "<f#{" t='array' ref='#{range}'" if range}>#{Package.escape(stored_formula(cell.formula.delete_prefix("=")))}</f>" if cell.formula
         case cell.value
         when String
           text = escape(cell.value)

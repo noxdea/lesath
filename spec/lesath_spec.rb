@@ -185,19 +185,13 @@ RSpec.describe Lesath do
     end
   end
 
-  it "requires a cached scalar for imported XLSX formulas" do
-    Dir.mktmpdir do |dir|
-      path = File.join(dir, "book.xlsx")
-      book = Lesath::Workbook.new.add_sheet("S")
-      book.set("S", 1, 1, "cached", formula: '="text"')
-      Lesath.write(book, path)
-      Zip::File.open(path) do |zip|
-        entry = zip.find_entry("xl/worksheets/sheet1.xml")
-        xml = entry.get_input_stream { |input| input.read }.sub(/<v>cached<\/v>/, "")
-        zip.get_output_stream(entry.name) { |stream| stream.write(xml) }
-      end
-      expect { Lesath.read(path) }.to raise_error(Lesath::UnsupportedFeature, /cached value/)
-    end
+  it "reads XLSX formulas that were not calculated" do
+    formulas = Lesath::Workbook.new.add_sheet("S").set("S", 1, 1, 1, formula: "=A9").set("S", 1, 2, 2, formula: "=B9").set("S", 1, 3, 3, formula: "=C9")
+    book = rewrite(:xlsx, "xl/worksheets/sheet1.xml", formulas) { |xml| xml.sub("<v>1</v>", "<v/>").sub("<v>2</v>", "<v></v>").sub("<v>3</v>", "") }
+    expect(book.each_cell("S").map { |_row, _column, cell| [cell.value, cell.formula] }).to eq([[nil, "=A9"], [nil, "=B9"], [nil, "=C9"]])
+    again = rewrite(:xlsx, "xl/worksheets/sheet1.xml", book) { |xml| xml.sub("<c r='A1'>", "<c r='A1' t='str'>") }
+    expect(again.cell("S", 1, 1).to_h).to eq({ value: nil, formula: "=A9" })
+    expect { rewrite(:xlsx, "xl/worksheets/sheet1.xml", Lesath::Workbook.new.add_sheet("S").set("S", 1, 1, 1)) { |xml| xml.sub("<v>1</v>", "<v/>") } }.to raise_error(Lesath::InvalidPackage)
   end
 
   %i[xlsx ods].each do |format|
@@ -502,7 +496,7 @@ RSpec.describe Lesath do
         "a drawing" => [rels, ->(xml) { xml.sub("printerSettings\"", "drawing\"") }, Lesath::UnsupportedFeature, /drawing/],
         "a missing link" => [rels, ->(xml) { xml.sub("rId2", "rId9") }, Lesath::InvalidPackage, /relationship/],
         "a part outside the package" => [rels, ->(xml) { xml.sub("../printerSettings/", "../../../../etc/") }, Lesath::UnsupportedFeature, /part name/],
-        "an array formula" => [sheet, ->(xml) { xml.sub('<f ca="1">', '<f t="array" ref="D3">') }, Lesath::UnsupportedFeature, /array/],
+        "a data table" => [sheet, ->(xml) { xml.sub('<f ca="1">', '<f t="dataTable" ref="D3">') }, Lesath::UnsupportedFeature, /dataTable/],
         "an undefined shared formula" => [sheet, ->(xml) { xml.sub('<f t="shared" si="0"/>', '<f t="shared" si="1"/>') }, Lesath::InvalidPackage, /not defined/],
         "an undefined style" => [sheet, ->(xml) { xml.sub('s="3"', 's="4"') }, Lesath::InvalidPackage, /style/],
         "an undefined string" => [sheet, ->(xml) { xml.sub("<v>3</v>", "<v>4</v>") }, Lesath::InvalidPackage, /shared string/],
@@ -513,6 +507,35 @@ RSpec.describe Lesath do
       aggregate_failures do
         cases.each do |label, (name, edit, error, message)|
           expect { open_parts(parts.merge(name => edit.call(parts[name]))) { nil } }.to raise_error(error, message), label
+        end
+      end
+    end
+
+    describe "array formulas" do
+      let(:metadata) { %(<metadata xmlns="#{main}"><metadataTypes count="1"><metadataType name="XLDAPR"/></metadataTypes><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>) }
+      let(:array_parts) do
+        cells = %(<row r="7"><c r="A7" cm="1"><f t="array" ref="A7:A8">_xlfn._xlws.SORT(B1:B2)</f><v>1</v></c><c r="B7" t="str"><f t="array" aca="1" ref="B7" ca="1">A1&amp;B1:B2</f><v>x</v></c></row><row r="8"><c r="A8"><v>2</v></c></row></sheetData>)
+        parts.merge("xl/metadata.xml" => metadata,
+                    "[Content_Types].xml" => parts["[Content_Types].xml"].sub("</Types>", %(<Override PartName="/xl/metadata.xml" ContentType="#{spreadsheet}.sheetMetadata+xml"/></Types>)),
+                    "xl/_rels/workbook.xml.rels" => parts["xl/_rels/workbook.xml.rels"].sub("</Relationships>", %(<Relationship Id="rId9" Type="#{rel}/sheetMetadata" Target="metadata.xml"/></Relationships>)),
+                    "xl/worksheets/sheet1.xml" => parts["xl/worksheets/sheet1.xml"].sub("</sheetData>", cells))
+      end
+
+      it "keeps their ranges until the formula changes" do
+        written, book = saved(array_parts) { |edited| edited.set("Data", 7, 1, 5, formula: edited.cell("Data", 7, 1).formula) }
+        expect([[7, 1], [7, 2], [8, 1]].map { |row, column| book.cell("Data", row, column).to_h.values }).to eq([[5, "=SORT(B1:B2)"], ["x", "=A1&B1:B2"], [2, nil]])
+        expect(written["xl/worksheets/sheet1.xml"]).to include("<c r='A7' cm='1'><f t='array' ref='A7:A8'>_xlfn._xlws.SORT(B1:B2)</f><v>5</v></c>", "<c r='B7' t='str'><f t='array' ref='B7'>")
+        expect(written["xl/metadata.xml"]).to eq(metadata)
+        expect(written["xl/_rels/workbook.xml.rels"]).to include("sheetMetadata")
+
+        written, = saved(array_parts) { |edited| edited.set("Data", 7, 1, 5, formula: "=SUM(B1:B2)") }
+        expect(written["xl/worksheets/sheet1.xml"]).to include("<c r='A7'><f>SUM(B1:B2)</f><v>5</v></c>")
+      end
+
+      it "rejects broken ones" do
+        { 'cm="1"' => 'cm="2"', 'ref="A7:A8"' => 'ref="A8:A9"', ' ref="B7"' => "", 't="array" ref="A7:A8"' => "" }.each do |from, to|
+          broken = array_parts.merge("xl/worksheets/sheet1.xml" => array_parts["xl/worksheets/sheet1.xml"].sub(from, to))
+          expect { open_parts(broken) { nil } }.to raise_error(Lesath::Error), from
         end
       end
     end

@@ -34,16 +34,21 @@ cell.value   # => 20.5
 ```
 
 Cached results can be supported strings, finite numbers, booleans, or a
-`Lesath::CellError` such as `Lesath::CellError.new("#DIV/0!")`. Always
-provide a non-`nil` result. Excel stores a formula that was filled down once and
-shares it; Lesath gives each cell its own text. Imported XLSX formulas without a cached scalar
-raise `Lesath::UnsupportedFeature`.
+`Lesath::CellError` such as `Lesath::CellError.new("#DIV/0!")`. The value is
+`nil` for a formula that no program has calculated yet, as in files from
+openpyxl. Excel calculates it when it opens the file. Excel stores a formula that was filled down once and
+shares it; Lesath gives each cell its own text.
 
 XLSX files store functions that came after Excel 2007 with a prefix, such as
-`_xlfn.XLOOKUP`. Lesath adds it when it writes, and reads formulas as the file
-holds them. Write `LET`, `LAMBDA`, and the functions that take a `LAMBDA` as the
-file format does, for example `=_xlfn.LET(_xlpm.x,A1,_xlpm.x*2)`. A formula whose
-result spills into other cells is written as one that gives a single value.
+`_xlfn.XLOOKUP`, and mark the names that `LET` and `LAMBDA` define. Lesath adds
+these marks when it writes and removes them when it reads, so you see
+`=LET(x,A1,x*2)` as in Excel. It leaves a formula as the file holds it when
+writing would not give the same text again.
+
+An array formula from a file, such as a `=SORT(A1:A9)` that spills, keeps the
+range that it fills until you change the formula. The other cells of the range
+hold plain values. Lesath cannot create an array formula: a new formula is
+written as one that gives a single value.
 
 ## ODS formulas
 

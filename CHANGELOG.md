@@ -9,6 +9,10 @@
 - `Workbook#date` returns the date or time of a cell with a date format.
 - `Workbook#set_column_width` sets the width of a column in XLSX files.
 - RBS signatures of the public API.
+- XLSX files with array formulas, such as a `=SORT(...)` that fills several
+  cells, can be opened, edited, and saved. They were rejected.
+- XLSX files with formulas that have no calculated value, as openpyxl writes
+  them, can be opened. The value of such a cell is `nil`.
 
 ### Fixed
 

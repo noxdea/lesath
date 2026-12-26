@@ -52,8 +52,8 @@ calculate all formulas when it opens the file.
 
 ## Unsupported features
 
-XLSX files with drawings, charts, images, comments, tables, pivot tables, array
-formulas, macros, external workbooks, embedded objects, signatures, or
+XLSX files with drawings, charts, images, comments, tables, pivot tables,
+macros, external workbooks, embedded objects, signatures, or
 encryption are rejected. ODS files with any style, date or time value, merged
 cell, or other content outside the table above are rejected, as are populated
 rows or cells with repetition attributes.

@@ -86,14 +86,15 @@ characters per sheet name. ODS supports unstyled scalar cells and repeated *blan
 cells. Both formats retain sheet order and names.
 
 Formula text and its cached value are stored, but never evaluated. XLSX
-formulas begin with `=`, ODS formulas with `of:=`. Formula cells require a cached
-value, and Lesath rejects formula export to the other format: it does not
-translate formula languages. Callers must update cached values after formula
+formulas begin with `=`, ODS formulas with `of:=`. A formula that no
+program has calculated yet has the value `nil` in XLSX and is rejected in ODS. Lesath rejects formula export to the other format: it does not
+translate formula languages. An array formula from an XLSX file keeps the range
+that it fills until its formula changes, but Lesath cannot create one. Callers must update cached values after formula
 inputs change. Without formulas, supported cells can be written to either format.
 
 XLSX formatting is written back unchanged, not interpreted, except for number
 formats. Only number formats and column widths can be created, and none of it can be written to ODS. Drawings, charts, images,
-comments, tables, pivot tables, array formulas, macros, external workbooks, and
+comments, tables, pivot tables, macros, external workbooks, and
 other unsupported package parts are rejected on import with
 `Lesath::UnsupportedFeature`, and so is any formatting in an ODS file. ODS strings with carriage returns are also
 rejected on export, because ODS has no markup for them. Invalid ZIP packages,
