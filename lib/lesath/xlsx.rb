@@ -63,7 +63,13 @@ module Lesath
     KEPT_NAME = %r{\A(?:docProps|xl(?:/(?:theme|printerSettings|drawings|charts|media|comments|threadedComments|persons|tables|diagrams))?)/
                    [A-Za-z0-9_.-]+\.(?:xml|bin|vml|png|jpe?g|gif|bmp|tiff?|svg|wmf|emf)\z}x
 
-    ROW_ATTRIBUTES = %w[r spans s customFormat ht hidden customHeight outlineLevel collapsed thickTop thickBot ph].freeze
+    # What the elements that every cell repeats can have.
+    ROW_ATTRIBUTES = %w[r spans s customFormat ht hidden customHeight outlineLevel collapsed thickTop thickBot ph].map { |name| ["", name] }.freeze
+    CELL_ATTRIBUTES = %w[r t s cm].map { |name| ["", name] }.freeze
+    CELL_CHILDREN = %w[f v is].map { |name| [MAIN, name] }.freeze
+    FORMULA_ATTRIBUTES = %w[t ref si ca aca].map { |name| ["", name] }.freeze
+    STRING_CHILDREN = %w[t r rPh phoneticPr].map { |name| [MAIN, name] }.freeze
+    TEXT_ATTRIBUTES = [[Package::XML, "space"]].freeze
     MAX_FORMULA = 8_192
     MAX_STYLES = 64_000
     STYLES = "<styleSheet xmlns='#{MAIN}'><fonts count='1'><font><sz val='11'/><name val='Calibri'/></font></fonts>" \
@@ -394,8 +400,10 @@ module Lesath
     # The text of a string, and its markup if it has more than text: runs with
     # their own font, or phonetic guides, which are not part of the text.
     def string_item(element)
-      Package.check(element, MAIN, element.name, children: [[MAIN, "t"], [MAIN, "r"], [MAIN, "rPh"], [MAIN, "phoneticPr"]])
-      texts = element.elements.flat_map do |child|
+      Package.check(element, MAIN, element.name, children: STRING_CHILDREN)
+      elements = element.elements
+      plain = elements.length == 1 && elements.first.name == "t"
+      texts = plain ? elements : elements.flat_map do |child|
         case child.name
         when "t" then [child]
         when "r"
@@ -405,15 +413,15 @@ module Lesath
         end
       end
       text = texts.map do |part|
-        Package.check(part, MAIN, "t", attributes: [[Package::XML, "space"]], text: true)
+        Package.check(part, MAIN, "t", attributes: TEXT_ATTRIBUTES, text: true)
+        content = part.text
         # Excel leaves the attribute out for spaces and line breaks inside the text.
-        if part.text.match?(/\A\s|\s\z/) && part[Package::XML, "space"] != "preserve"
+        if content.match?(/\A\s|\s\z/) && part[Package::XML, "space"] != "preserve"
           raise UnsupportedFeature, "string needs xml:space=preserve"
         end
-        unescape(part.text)
+        unescape(content)
       end.join
-      plain = element.elements.length == 1 && element.elements.first.name == "t"
-      [text, plain || element.elements.empty? ? nil : element.elements.map { |child| Package.markup(unprefixed(child), {"" => MAIN}) }.join]
+      [text, plain || elements.empty? ? nil : elements.map { |child| Package.markup(unprefixed(child), {"" => MAIN}) }.join]
     end
 
     # String markup moves between parts, which can declare different prefixes.
@@ -437,7 +445,7 @@ module Lesath
       data.elements.each do |row|
         hints = row.attributes.keys.reject { |namespace, _name| namespace.empty? }
         raise UnsupportedFeature, "unsupported row namespace" unless hints.empty? || row.namespaces.equal?(root.namespaces)
-        Package.check(row, MAIN, "row", attributes: ROW_ATTRIBUTES.map { |attribute| ["", attribute] } + hints, children: [[MAIN, "c"]])
+        Package.check(row, MAIN, "row", attributes: hints.empty? ? ROW_ATTRIBUTES : ROW_ATTRIBUTES + hints, children: [[MAIN, "c"]])
         row_number = row["", "r"].to_i
         kept = row.attributes.reject { |(namespace, attribute), _value| namespace.empty? && %w[r spans].include?(attribute) }
         unless kept.empty?
@@ -457,7 +465,7 @@ module Lesath
     end
 
     def parse_cell(element, book, name, row_number, layout, context, formulas)
-      Package.check(element, MAIN, "c", attributes: [["", "r"], ["", "t"], ["", "s"], ["", "cm"]], children: [[MAIN, "f"], [MAIN, "v"], [MAIN, "is"]])
+      Package.check(element, MAIN, "c", attributes: CELL_ATTRIBUTES, children: CELL_CHILDREN)
       elements = element.elements
       parts = elements.to_h { |child| [child.name, child] }
       raise InvalidPackage, "duplicate cell child" if parts.length != elements.length
@@ -476,7 +484,7 @@ module Lesath
         layout.styles[[row, column]] = style
       end
       formula, value, inline = parts.values_at("f", "v", "is")
-      Package.check(value, MAIN, "v", attributes: [[Package::XML, "space"]], text: true) if value
+      Package.check(value, MAIN, "v", attributes: TEXT_ATTRIBUTES, text: true) if value
       raise InvalidPackage, "conflicting cell values" if inline && value
       type = element["", "t"] || "n"
       # Programs that do not calculate write formulas without a value. Excel fills it in when it opens the file.
@@ -523,7 +531,7 @@ module Lesath
     # A shared formula is written once, in its first cell, and moved to the others.
     def formula_text(element, row, column, context, formulas)
       # Excel sets "ca" by itself on formulas such as =TODAY().
-      Package.check(element, MAIN, "f", attributes: [["", "t"], ["", "ref"], ["", "si"], ["", "ca"], ["", "aca"]], text: true)
+      Package.check(element, MAIN, "f", attributes: FORMULA_ATTRIBUTES, text: true)
       text = element.text
       kind = element["", "t"] || "normal"
       raise UnsupportedFeature, "unsupported formula type: #{kind}" unless %w[normal shared array].include?(kind)

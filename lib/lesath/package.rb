@@ -89,12 +89,14 @@ module Lesath
     Element = Struct.new(:qualified_name, :namespace, :name, :attributes, :namespaces, :children) do
       def [](namespace, name) = attributes[[namespace, name]]
       def elements = children.grep(Element)
-      def text = children.grep(String).join
+      def text = children.length == 1 && children.first.is_a?(String) ? children.first : children.grep(String).join
     end
 
     def self.xml(bytes)
       bytes = utf8(bytes)
       raise InvalidPackage, "XML DTD is not supported" if bytes.match?(/<!\s*(?:DOCTYPE|ENTITY)/i)
+      plain = plain_xml(bytes)
+      return plain if plain
 
       parser = REXML::Parsers::BaseParser.new(bytes)
       root = nil
@@ -130,6 +132,48 @@ module Lesath
       root or raise InvalidPackage, "empty XML part"
     rescue REXML::ParseException, EncodingError, ArgumentError => error
       raise InvalidPackage, "invalid XML: #{error.message}"
+    end
+
+    XML_NAME = /[A-Za-z_][A-Za-z0-9_.-]*(?::[A-Za-z_][A-Za-z0-9_.-]*)?/
+    XML_ATTRIBUTE = /\s+(#{XML_NAME})\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/
+    XML_PROLOG = /(?:\xEF\xBB\xBF)?(?:<\?xml\s+version=["']1\.0["'](?:\s+encoding=["']UTF-8["'])?(?:\s+standalone=["'](?:yes|no)["'])?\s*\?>)?\s*/ni
+    XML_TAG = %r{<(#{XML_NAME})((?:#{XML_ATTRIBUTE})*+)\s*(/)?>}
+    XML_UNUSUAL = /<[!?]|\]\]>|&(?!(?:amp|lt|gt|quot|apos);)|xmlns:xml|xmlns:[\w.-]*+\s*=\s*(?:""|'')/
+
+    # Reads the XML that spreadsheets consist of several times as fast as REXML. Returns nil for
+    # everything else, errors included, so that REXML decides about it.
+    def self.plain_xml(bytes)
+      scanner = StringScanner.new(bytes.b)
+      scanner.skip(XML_PROLOG)
+      scanner = StringScanner.new(scanner.rest.force_encoding(Encoding::UTF_8))
+      return if !scanner.string.valid_encoding? || scanner.string.match?(XML_UNUSUAL)
+
+      open_elements = []
+      scopes = [Scope.new({"" => "", "xml" => XML}, {}, {})]
+      while scanner.scan(XML_TAG)
+        name, attributes, closed = scanner.values_at(1, 2, 6)
+        raw_attributes = {}
+        attributes.scan(XML_ATTRIBUTE) { |key, double, single| return if raw_attributes.key?(key); raw_attributes[key] = double || single } unless attributes.empty?
+        scopes << scope = declare_namespaces(raw_attributes, scopes.last)
+        element = build_element(name, raw_attributes, scope)
+        open_elements.last&.children&.<<(element)
+        open_elements << element
+        loop do
+          if closed
+            closed = nil
+          else
+            text = scanner.scan(/[^<]+/)
+            open_elements.last.children << unescape(text.include?("\r") ? text.gsub(/\r\n?/, "\n") : text) if text
+            break unless scanner.skip(%r{</})
+            return unless scanner.skip(open_elements.last.qualified_name) && scanner.skip(/\s*>/)
+          end
+          element = open_elements.pop
+          scopes.pop
+          return (element if scanner.skip(/\s*\z/)) if open_elements.empty?
+        end
+      end
+    rescue InvalidPackage, KeyError
+      nil
     end
 
     # The DTD check reads bytes, so a UTF-16 part has to be converted before it.

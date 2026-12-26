@@ -435,6 +435,19 @@ RSpec.describe Lesath do
       end
     end
 
+    it "reads ordinary XML as REXML does and leaves the rest to it" do
+      documents = parts.reject { |name, _bytes| name.end_with?(".bin") }.values + ["<a x='1\n2' b:y=\"&lt;\" xmlns:b='u'>é\r\n&amp;<b:c/> </a >\n"]
+      allow(Lesath::Package).to receive(:plain_xml).and_wrap_original { |original, bytes| @plain ? original.call(bytes) : nil }
+      documents.each do |xml|
+        @plain = true
+        plain = Lesath::Package.plain_xml(xml.b)
+        @plain = false
+        expect(plain).to eq(Lesath::Package.xml(xml.b)).and(be_a(Lesath::Package::Element))
+      end
+      @plain = true
+      ["<a><b></a></b>", "<a x='1' x='2'/>", "<a/><b/>", "<a>&b;</a>", "<b:a/>", "<a><!-- c --></a>", "<a>\u0001</a>", "<a>\xFF</a>", "<a", ""].each { |xml| expect(Lesath::Package.plain_xml(xml.b)).to be_nil, xml }
+    end
+
     it "keeps everything around the cells when a value is edited" do
       written, book = saved(parts) { |edited| edited.set("Data", 2, 1, 46_000).set("Data", 1, 3, "typed").set("Data", 2, 2, nil).set("Data", 9, 1, "new") }
       expect(book.each_cell("Data").map { |row, column, cell| [row, column, cell.value] }).to include([2, 1, 46_000], [1, 3, "typed"], [9, 1, "new"])

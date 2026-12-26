@@ -15,6 +15,7 @@
   them, can be opened. The value of such a cell is `nil`.
 - XLSX files with charts, images, shapes, comments, or tables can be opened and
   saved, and these parts stay as they were. They were rejected.
+- XLSX files are read in about a third less time, and ODS files in 10 to 30% less.
 
 ### Fixed
 
