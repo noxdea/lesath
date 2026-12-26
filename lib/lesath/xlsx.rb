@@ -437,7 +437,7 @@ module Lesath
       else raise UnsupportedFeature, "unsupported cell type: #{type}"
       end
       raise UnsupportedFeature, "formula requires a cached value" if formula && (!value || parsed.nil?)
-      book.set(name, row, column, parsed, formula: formula && "=#{formula_text(formula, row, column, context, formulas)}")
+      book.set(name, row, column, parsed, formula: formula && "=#{shown_formula(formula_text(formula, row, column, context, formulas))}")
       layout.strings[[row, column]] = [parsed, markup] if markup
     end
 
@@ -471,10 +471,10 @@ module Lesath
       ) (?![\p{L}\p{N}_.\\(!])
     /x
 
-    # Functions newer than the file format. Excel reads them as unknown names without a prefix. LAMBDA
-    # and the functions that go with it are not here, because their parameters need a prefix as well.
+    # Functions newer than the file format. Excel reads them as unknown names without a prefix.
     NEW_FUNCTIONS = %w[
       ACOT ACOTH AGGREGATE ANCHORARRAY ARABIC ARRAYTOTEXT BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV BITAND
+      BYCOL BYROW ISOMITTED LAMBDA LET MAKEARRAY MAP REDUCE SCAN
       BITLSHIFT BITOR BITRSHIFT BITXOR CEILING.MATH CEILING.PRECISE CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT
       CHISQ.TEST CHOOSECOLS CHOOSEROWS COMBINA CONCAT CONFIDENCE.NORM CONFIDENCE.T COT COTH COVARIANCE.P COVARIANCE.S
       CSC CSCH DAYS DECIMAL DETECTLANGUAGE DROP ENCODEURL ERF.PRECISE ERFC.PRECISE EXPAND EXPON.DIST F.DIST F.DIST.RT
@@ -492,6 +492,84 @@ module Lesath
     FUNCTION_NAME = /"[^"]*"|'[^']*'|\[[^\]]*\]|(?<![\p{L}\p{N}_.\\])[A-Za-z][A-Za-z0-9.]*(?=\()/ # Ignoring case makes this ten times slower.
 
     def prefix_functions(text) = text.gsub(FUNCTION_NAME) { |name| NEW_FUNCTIONS.fetch(name.upcase, name) }
+
+    LAMBDA_CALL = /(?:LET|LAMBDA|BYROW|BYCOL|MAP|REDUCE|SCAN|MAKEARRAY|GROUPBY|PIVOTBY)\s*\(/i
+    # Functions that Excel lets a formula pass by name, as in BYROW(A1:B9,SUM).
+    PASSED_FUNCTIONS = %w[ARRAYTOTEXT AVERAGE CONCAT COUNT COUNTA MAX MEDIAN MIN MODE.SNGL PERCENTOF PRODUCT STDEV.P STDEV.S SUM VAR.P VAR.S].freeze
+    FORMULA_PART = /
+      "[^"]*" | '(?:[^']|'')*+' | \[[^\]]*\] | \{[^}]*\} | \s+ |
+      (?<name>(?<![\p{L}\p{N}_.\\$!])[\p{L}_\\][\p{L}\p{N}_.\\]*+(?![!$])) | [\p{L}\p{N}_.\\$!]++ | .
+    /mx
+    Frame = Struct.new(:function, :index, :waiting, :names)
+
+    # Files mark each use of a name that LET or LAMBDA defines.
+    def name_parameters(text)
+      return text unless text.match?(LAMBDA_CALL)
+
+      parts = []
+      text.scan(FORMULA_PART) { parts << [$&, !$~[:name].nil?] }
+      known = Hash.new(0)
+      frames = []
+      before = nil
+      parts.each_with_index.map do |(part, name), index|
+        next part if part.match?(/\A\s/)
+
+        frame = frames.last
+        after = parts[index + 1]&.first
+        after = parts[index + 2]&.first if after&.match?(/\A\s/)
+        previous, before = before, part
+        if part == "("
+          frames << Frame.new(previous.to_s.upcase.delete_prefix("_XLFN."), 0, nil, [])
+        elsif part == ")"
+          frames.pop&.names&.each { |defined| known[defined] -= 1 }
+        elsif part == "," && frame
+          frame.index += 1
+          if frame.waiting && frame.index.even? # The value of a LET name does not see the name.
+            known[frame.waiting] += 1
+            frame.names << frame.waiting
+            frame.waiting = nil
+          end
+        end
+        next part if !name || part.start_with?("_xl")
+
+        if frame && (previous == "(" || previous == ",")
+          if after == "," && frame.function == "LET" && frame.index.even?
+            frame.waiting = part.downcase
+            next "_xlpm.#{part}"
+          elsif after == "," && frame.function == "LAMBDA"
+            known[part.downcase] += 1
+            frame.names << part.downcase
+            next "_xlpm.#{part}"
+          elsif (after == "," || after == ")") && known[part.downcase].zero? && PASSED_FUNCTIONS.include?(part.upcase) && LAMBDA_CALL.match?("#{frame.function}(")
+            next "_xleta.#{part}"
+          end
+        end
+        known[part.downcase].positive? ? "_xlpm.#{part}" : part
+      end.join
+    end
+
+    def stored_formula(text) = prefix_functions(name_parameters(name_operators(text)))
+
+    STORED_NAME = /"[^"]*" | '(?:[^']|'')*+' | \[[^\]]*\] | (?<prefix>(?<![\p{L}\p{N}_.\\$!])_xl(?:fn\.(?:_xlws\.)?|pm\.|eta\.))/x
+    STORED_OPERATOR = /"[^"]*" | '(?:[^']|'')*+' | \[[^\]]*\] | _xlfn\.(?:SINGLE|ANCHORARRAY)\( | [()]/x
+
+    # The formula as Excel shows it, if writing it gives the stored text again.
+    def shown_formula(text)
+      return text unless text.include?("_xl")
+
+      closers = []
+      shorter = text.gsub(STORED_OPERATOR) do |found|
+        case found
+        when "_xlfn.SINGLE(" then closers << ""; "@"
+        when "_xlfn.ANCHORARRAY(" then closers << "#"; ""
+        when "(" then closers << ")"; found
+        when ")" then closers.pop || found
+        else found
+        end
+      end
+      [shorter, text].map { |formula| formula.gsub(STORED_NAME) { |found| $~[:prefix] ? "" : found } }
+        .find { |formula| stored_formula(formula) == text } || text
+    end
 
     SPILLED = /
       "[^"]*" | \[[^\]]*\] |
@@ -612,7 +690,7 @@ module Lesath
         when CellError then " t='e'"
         end
         xml << "<c #{attributes}#{type}>"
-        xml << "<f>#{Package.escape(prefix_functions(name_operators(cell.formula.delete_prefix("="))))}</f>" if cell.formula
+        xml << "<f>#{Package.escape(stored_formula(cell.formula.delete_prefix("=")))}</f>" if cell.formula
         case cell.value
         when String
           text = escape(cell.value)

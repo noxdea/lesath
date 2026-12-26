@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "cgi/escape"
 require "tmpdir"
 require "lesath"
 
@@ -78,7 +79,11 @@ RSpec.describe Lesath do
         '=_xlfn.SINGLE(A1:A3)+_xlfn.SINGLE(INDEX(_xlfn.SINGLE(B1:B3),(1+1)))-SUM(_xlfn.SINGLE(_xlfn.ANCHORARRAY(C1)),T[@x],T[[#This Row],[y]])',
       '=IF(A1=#N/A,#REF!,@(A1:A3))' => '=IF(A1=#N/A,#REF!,_xlfn.SINGLE((A1:A3)))',
       '=_xlfn.CONCAT(A1)&_xlfn.LET(_xlpm.x,1,_xlpm.x)' => '=_xlfn.CONCAT(A1)&_xlfn.LET(_xlpm.x,1,_xlpm.x)',
-      '=NORM.DIST(1,2,3,TRUE)-NORMDIST(1,2,3,TRUE)' => '=_xlfn.NORM.DIST(1,2,3,TRUE)-NORMDIST(1,2,3,TRUE)'
+      '=NORM.DIST(1,2,3,TRUE)-NORMDIST(1,2,3,TRUE)' => '=_xlfn.NORM.DIST(1,2,3,TRUE)-NORMDIST(1,2,3,TRUE)',
+      '=LET(x, x+1, y,{1,2}, X*y&"x")+x' => '=_xlfn.LET(_xlpm.x, x+1, _xlpm.y,{1,2}, _xlpm.X*_xlpm.y&"x")+x',
+      '=LAMBDA(f,n,f(n,\'n\'!A1,n!B1,T[n]))(LAMBDA(a,b,a),2)+n' =>
+        '=_xlfn.LAMBDA(_xlpm.f,_xlpm.n,_xlpm.f(_xlpm.n,\'n\'!A1,n!B1,T[n]))(_xlfn.LAMBDA(_xlpm.a,_xlpm.b,_xlpm.a),2)+n',
+      '=SUM(BYROW(A1:B9,SUM))+REDUCE(0,A1:A9,TAX)+SUM(max,1)' => '=SUM(_xlfn.BYROW(A1:B9,_xleta.SUM))+_xlfn.REDUCE(0,A1:A9,TAX)+SUM(max,1)'
     }
     Dir.mktmpdir do |dir|
       book = Lesath::Workbook.new.add_sheet("S")
@@ -86,8 +91,10 @@ RSpec.describe Lesath do
       2.times do |pass|
         path = File.join(dir, "functions-#{pass}.xlsx")
         Lesath.write(book, path)
+        xml = Zip::File.open(path) { |zip| zip.read("xl/worksheets/sheet1.xml").force_encoding("UTF-8") }
+        expect(xml.scan(%r{<f>(.*?)</f>}m).map { |(text)| "=#{CGI.unescapeHTML(text)}" }).to eq(formulas.values)
         book = Lesath.read(path)
-        expect(book.each_cell("S").map { |_row, _column, cell| cell.formula }).to eq(formulas.values)
+        expect(book.each_cell("S").map { |_row, _column, cell| cell.formula }).to eq(formulas.keys.map { |formula| formula.gsub(/_xl(?:fn|pm)\./, "").sub("ifs", "IFS") })
       end
     end
   end

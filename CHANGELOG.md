@@ -16,6 +16,10 @@
   to XLSX files with the `_xlfn.` prefix that Excel needs. They were `#NAME?`.
 - `A1#` and `@A1:A9` in formulas are written to XLSX files as the functions
   that Excel stores for them.
+- `LET`, `LAMBDA`, `MAP`, and similar functions are written with the prefixes
+  that Excel needs on them and their parameters. They were `#NAME?`.
+- Formulas are read as Excel shows them, such as `=XLOOKUP(...)` and not
+  `=_xlfn.XLOOKUP(...)`, when writing them gives the same stored text.
 
 ## [0.1.1] - 2026-12-24
 
