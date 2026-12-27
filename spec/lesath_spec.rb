@@ -83,6 +83,8 @@ RSpec.describe Lesath do
       '=LET(x, x+1, y,{1,2}, X*y&"x")+x' => '=_xlfn.LET(_xlpm.x, x+1, _xlpm.y,{1,2}, _xlpm.X*_xlpm.y&"x")+x',
       '=LAMBDA(f,n,f(n,\'n\'!A1,n!B1,T[n]))(LAMBDA(a,b,a),2)+n' =>
         '=_xlfn.LAMBDA(_xlpm.f,_xlpm.n,_xlpm.f(_xlpm.n,\'n\'!A1,n!B1,T[n]))(_xlfn.LAMBDA(_xlpm.a,_xlpm.b,_xlpm.a),2)+n',
+      '=LAMBDA(x,[y],IF(ISOMITTED(y),x,T[y]))(1)+y' =>
+        '=_xlfn.LAMBDA(_xlpm.x,_xlop.y,IF(_xlfn.ISOMITTED(_xlpm.y),_xlpm.x,T[y]))(1)+y',
       '=SUM(BYROW(A1:B9,SUM))+REDUCE(0,A1:A9,TAX)+SUM(max,1)' => '=SUM(_xlfn.BYROW(A1:B9,_xleta.SUM))+_xlfn.REDUCE(0,A1:A9,TAX)+SUM(max,1)'
     }
     Dir.mktmpdir do |dir|

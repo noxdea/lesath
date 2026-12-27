@@ -25,6 +25,8 @@
   that Excel stores for them.
 - `LET`, `LAMBDA`, `MAP`, and similar functions are written with the prefixes
   that Excel needs on them and their parameters. They were `#NAME?`.
+- Optional parameters of `LAMBDA`, as in `LAMBDA(x,[y],x+y)`, are written the way
+  Excel stores them.
 - Formulas are read as Excel shows them, such as `=XLOOKUP(...)` and not
   `=_xlfn.XLOOKUP(...)`, when writing them gives the same stored text.
 

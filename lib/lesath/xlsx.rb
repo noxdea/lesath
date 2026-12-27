@@ -587,6 +587,7 @@ module Lesath
       "[^"]*" | '(?:[^']|'')*+' | \[[^\]]*\] | \{[^}]*\} | \s+ |
       (?<name>(?<![\p{L}\p{N}_.\\$!])[\p{L}_\\][\p{L}\p{N}_.\\]*+(?![!$])) | [\p{L}\p{N}_.\\$!]++ | .
     /mx
+    OPTIONAL_PARAMETER = /\A\[\s*([\p{L}_\\][\p{L}\p{N}_.\\]*)\s*\]\z/
     Frame = Struct.new(:function, :index, :waiting, :names)
 
     # Files mark each use of a name that LET or LAMBDA defines.
@@ -617,6 +618,11 @@ module Lesath
             frame.waiting = nil
           end
         end
+        if after == "," && frame&.function == "LAMBDA" && ["(", ","].include?(previous) && (optional = part[OPTIONAL_PARAMETER, 1])
+          known[optional.downcase] += 1
+          frame.names << optional.downcase
+          next "_xlop.#{optional}"
+        end
         next part if !name || part.start_with?("_xl")
 
         if frame && (previous == "(" || previous == ",")
@@ -637,7 +643,7 @@ module Lesath
 
     def stored_formula(text) = prefix_functions(name_parameters(name_operators(text)))
 
-    STORED_NAME = /"[^"]*" | '(?:[^']|'')*+' | \[[^\]]*\] | (?<prefix>(?<![\p{L}\p{N}_.\\$!])_xl(?:fn\.(?:_xlws\.)?|pm\.|eta\.))/x
+    STORED_NAME = /"[^"]*" | '(?:[^']|'')*+' | \[[^\]]*\] | (?<prefix>(?<![\p{L}\p{N}_.\\$!])_xl(?:fn\.(?:_xlws\.)?|pm\.|eta\.|op\.(?<optional>[\p{L}\p{N}_.\\]+)))/x
     STORED_OPERATOR = /"[^"]*" | '(?:[^']|'')*+' | \[[^\]]*\] | _xlfn\.(?:SINGLE|ANCHORARRAY)\( | [()]/x
 
     # The formula as Excel shows it, if writing it gives the stored text again.
@@ -654,7 +660,7 @@ module Lesath
         else found
         end
       end
-      [shorter, text].map { |formula| formula.gsub(STORED_NAME) { |found| $~[:prefix] ? "" : found } }
+      [shorter, text].map { |formula| formula.gsub(STORED_NAME) { |found| $~[:optional] ? "[#{$~[:optional]}]" : $~[:prefix] ? "" : found } }
         .find { |formula| stored_formula(formula) == text } || text
     end
 
