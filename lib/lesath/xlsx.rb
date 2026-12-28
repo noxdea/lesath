@@ -84,6 +84,13 @@ module Lesath
       39 => "#,##0.00;(#,##0.00)", 40 => "#,##0.00;[Red](#,##0.00)", 45 => "mm:ss", 46 => "[h]:mm:ss", 47 => "mmss.0", 48 => "##0.0E+0", 49 => "@"
     }.freeze
 
+    # Marks a formula whose range follows its results. Without it, Excel shows {=...} and keeps the range.
+    DYNAMIC_ARRAY = "XLDAPR"
+    METADATA = "#{Package::DECLARATION}<metadata xmlns='#{MAIN}' xmlns:xda='http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray'>" \
+      "<metadataTypes count='1'><metadataType name='#{DYNAMIC_ARRAY}' minSupportedVersion='120000' copy='1' pasteAll='1' pasteValues='1' merge='1' splitFirst='1' rowColShift='1' clearFormats='1' clearComments='1' assign='1' coerce='1' cellMeta='1'/></metadataTypes>" \
+      "<futureMetadata name='#{DYNAMIC_ARRAY}' count='1'><bk><extLst><ext uri='{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}'><xda:dynamicArrayProperties fDynamic='1' fCollapsed='0'/></ext></extLst></bk></futureMetadata>" \
+      "<cellMetadata count='1'><bk><rc t='1' v='0'/></bk></cellMetadata></metadata>".freeze
+
     Relationship = Struct.new(:id, :type, :target, :mode)
 
     # What surrounds the cells of a sheet, and what a cell has besides its value:
@@ -95,7 +102,7 @@ module Lesath
       def plain? = [before, after, rows, styles, strings, arrays, relationships].all?(&:empty?) && state.nil?
     end
 
-    Source = Struct.new(:parts, :root, :workbook, :open, :before, :data, :after, :close, :layouts, :formats, :date1904, :added, keyword_init: true) do
+    Source = Struct.new(:parts, :root, :workbook, :open, :before, :data, :after, :close, :layouts, :formats, :date1904, :added, :dynamic, keyword_init: true) do
       def self.blank = new(parts: {}, root: [], workbook: [], open: "<workbook xmlns:r='#{DOC_REL}' xmlns='#{MAIN}'>", before: "", data: "",
                            after: "<calcPr fullCalcOnLoad='1'/>", close: "</workbook>", layouts: {}, formats: ["General"], date1904: false, added: [])
       def layout(sheet) = layouts[sheet] || Layout.blank
@@ -154,7 +161,7 @@ module Lesath
       strings = read_rels.find { |rel| rel.type == STRINGS_REL }
       strings = strings ? shared_strings(part(parts, strings.target, "shared strings")) : []
       metadata = others.find { |rel| rel.type == METADATA_REL }
-      records = metadata ? Package.xml(parts.fetch(metadata.target)).elements.find { |element| element.name == "cellMetadata" }&.elements.to_a.length : 0
+      records, source.dynamic = metadata ? metadata_records(parts.fetch(metadata.target)) : 0
       context = Context.new(strings, source.formats, records, Package::MAX_TOTAL)
       book = Workbook.new(source_format: :xlsx)
       targets = sheet_rels.to_h { |rel| [rel.id, rel.target] }
@@ -195,9 +202,15 @@ module Lesath
       sheets = book.sheet_names.each_index.map { |index| Relationship.new("rId#{index + 1}", SHEET_REL, "worksheets/sheet#{index + 1}.xml") }
       styles = source.workbook.find { |rel| rel.type == STYLES_REL }
       kept = styles || source.added.empty? ? source.workbook : [*source.workbook, styles = Relationship.new(nil, STYLES_REL, "/xl/styles.xml")]
+      if source.dynamic.nil? && kept.none? { |rel| rel.type == METADATA_REL } && source.layouts.each_value.any? { |layout| layout.arrays.each_value.any? { |_formula, _range, record| record == :dynamic } }
+        kept = [*kept, Relationship.new(nil, METADATA_REL, "/xl/metadata.xml")]
+        parts["xl/metadata.xml"] = METADATA
+        types["xl/metadata.xml"] = WORKBOOK_PARTS.fetch(METADATA_REL)
+        dynamic = 1
+      end
       parts["xl/_rels/workbook.xml.rels"] = relationships_xml(sheets + numbered(kept, sheets.length + 1))
       book.sheet_names.each_with_index do |name, index|
-        parts["xl/worksheets/sheet#{index + 1}.xml"] = sheet_xml(book, name)
+        parts["xl/worksheets/sheet#{index + 1}.xml"] = sheet_xml(book, name, dynamic || source.dynamic)
         types["xl/worksheets/sheet#{index + 1}.xml"] = SHEET_TYPE
         rels = source.layout(name).relationships
         parts["xl/worksheets/_rels/sheet#{index + 1}.xml.rels"] = relationships_xml(rels) unless rels.empty?
@@ -327,6 +340,26 @@ module Lesath
         elements.insert(previous ? previous + 1 : 0, properties)
       end
       properties.attributes[["", "fullCalcOnLoad"]] = "1"
+    end
+
+    def workbook_element(source) = Package.xml("#{source.open}#{source.before}#{source.after}#{source.close}")
+
+    def defined_names(source, sheet)
+      names = workbook_element(source).elements.find { |element| element.name == "definedNames" }&.elements.to_a
+      names.select { |element| element["", "localSheetId"]&.to_i == sheet }.to_h { |element| [element["", "name"], "=#{shown_formula(element.text)}"] }
+    end
+
+    def define_name(source, name, formula, sheet)
+      root = workbook_element(source)
+      after = root.elements.drop(Package.xml("#{source.open}#{source.before}#{source.close}").elements.length)
+      build = ->(tag, attributes, children) { Package::Element.new(root.qualified_name.sub("workbook", tag), MAIN, tag, attributes, root.namespaces, children) }
+      names = after.find { |element| element.name == "definedNames" }
+      after.insert(after.index { |element| element.name == "calcPr" }, names = build.call("definedNames", {}, [])) unless names
+      names.children = names.elements.reject { |element| element["", "name"].to_s.casecmp?(name) && element["", "localSheetId"]&.to_i == sheet }
+      attributes = {["", "name"] => name, ["", "localSheetId"] => sheet&.to_s}.compact
+      names.children << build.call("definedName", attributes, [stored_formula(formula.delete_prefix("="))]) if formula
+      after.delete(names) if names.children.empty?
+      source.after = after.map { |element| Package.markup(element, root.namespaces) }.join
     end
 
     def content_types(bytes, expected)
@@ -524,8 +557,28 @@ module Lesath
 
       range = formula["", "ref"]
       raise InvalidPackage, "invalid array range" unless range&.match?(/\A#{reference}(?::[A-Z]{1,3}[1-9]\d{0,6})?\z/)
+      raise InvalidPackage, "invalid array range" unless array_size(range).all?(&:positive?)
       raise InvalidPackage, "undefined cell metadata" unless record.nil? || (record.match?(/\A\d{1,9}\z/) && record.to_i.between?(1, context.records))
       [range, record]
+    end
+
+    def array_size(range)
+      first, last = range.split(":").map { |cell| [cell[/\d+/].to_i, column_number(cell[/[A-Z]+/])] }
+      (last || first).zip(first).map { |ending, start| ending - start + 1 }
+    end
+
+    def resize_array(layout, formula, row, column, rows, columns)
+      shown, _range, record = layout.arrays[[row, column]]
+      layout.arrays[[row, column]] = [formula, "#{reference(row, column)}:#{reference(row + rows - 1, column + columns - 1)}", shown == formula ? record : :dynamic]
+    end
+
+    # The number of records that cells can refer to, and the first one that marks a dynamic array.
+    def metadata_records(bytes)
+      lists = Package.xml(bytes).elements.to_h { |element| [element.name, element.elements] }
+      type = lists.fetch("metadataTypes", []).index { |element| element["", "name"] == DYNAMIC_ARRAY }
+      records = lists.fetch("cellMetadata", [])
+      dynamic = type && records.index { |record| record.elements.any? { |element| element["", "t"] == (type + 1).to_s } }
+      [records.length, dynamic && dynamic + 1]
     end
 
     # A shared formula is written once, in its first cell, and moved to the others.
@@ -763,7 +816,7 @@ module Lesath
       extra.empty? ? cells : (cells + extra).sort_by { |row, column, _cell| row * (Workbook::MAX_COLUMNS + 1) + column }
     end
 
-    def sheet_xml(book, name)
+    def sheet_xml(book, name, dynamic)
       layout = (book.source || Source.blank).layout(name)
       xml = +"#{Package::DECLARATION}#{layout.open}#{layout.before}"
       layout.headers.each do |(row, column), header|
@@ -787,6 +840,7 @@ module Lesath
         end
         shown, range, record = layout.arrays[[row, column]]
         range = record = nil unless shown == cell.formula
+        record = dynamic if record == :dynamic
         xml << "<c #{attributes}#{type}#{" cm='#{record}'" if record}>"
         xml << "<f#{" t='array' ref='#{range}'" if range}>#{Package.escape(stored_formula(cell.formula.delete_prefix("=")))}</f>" if cell.formula
         case cell.value

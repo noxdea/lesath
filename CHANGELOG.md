@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `Workbook#set` accepts `array:`, the number of rows and columns that the results
+  of a formula fill, and `Workbook#array_size` returns it. New formulas such as
+  `=SORT(...)` spill in Excel instead of giving a single value.
+- `Workbook#defined_names` and `Workbook#define_name` read and change the names that
+  a workbook or a sheet defines.
+
 ## [0.1.2] - 2026-12-28
 
 ### Added

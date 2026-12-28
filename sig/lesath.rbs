@@ -50,7 +50,10 @@ module Lesath
     def sheet_names: () -> Array[String]
     def add_sheet: (String | Symbol name) -> self
     def cell: (String sheet, Integer row, Integer column) -> Cell?
-    def set: (String sheet, Integer row, Integer column, ?(value | Date | Time)? value, ?formula: String?, ?format: String?) -> self
+    def set: (String sheet, Integer row, Integer column, ?(value | Date | Time)? value, ?formula: String?, ?format: String?, ?array: [Integer, Integer]?) -> self
+    def array_size: (String sheet, Integer row, Integer column) -> [Integer, Integer]?
+    def defined_names: (?String? sheet) -> Hash[String, String]
+    def define_name: (String | Symbol name, String? formula, ?sheet: String?) -> self
     def set_column_width: (String sheet, Integer column, Integer | Float | Rational width) -> self
     def each_cell: (String sheet) { (Integer row, Integer column, Cell cell) -> void } -> self
                  | (String sheet) -> Enumerator[[Integer, Integer, Cell], self]

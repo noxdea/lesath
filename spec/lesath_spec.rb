@@ -69,6 +69,48 @@ RSpec.describe Lesath do
     expect([book.cell("Data", 9, 9), book.cell("Data", 1, 1).value]).to eq([nil, 1])
   end
 
+  it "writes formulas that fill several cells" do
+    book = Lesath::Workbook.new.add_sheet("S").add_sheet("T")
+    book.set("S", 1, 3, 1, formula: "=SORT(A1:A2)", array: [2, 1]).set("S", 2, 3, 2).set("S", 5, 28, 6, formula: "=SUM(A1:A2*2)", array: [1, 1])
+    book.set("S", 9, 1, 1, formula: "=A1").set("T", 1, 1, 1, formula: "=SEQUENCE(1,2)", array: [1, 2]).set("T", 1, 1, 1, formula: "=SEQUENCE(1,3)", array: [1, 3])
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "arrays.xlsx")
+      copy = Lesath.read(Lesath.write(book, path))
+      parts = Lesath::Package.read(path)
+      expect(parts["xl/worksheets/sheet1.xml"]).to include("<c r='C1' cm='1'><f t='array' ref='C1:C2'>_xlfn._xlws.SORT(A1:A2)</f><v>1</v></c>", "<c r='AB5' cm='1'><f t='array' ref='AB5:AB5'>")
+      expect(copy.each_cell("S").map { |row, column, _cell| copy.array_size("S", row, column) }).to eq([[2, 1], nil, [1, 1], nil])
+      expect(copy.array_size("T", 1, 1)).to eq([1, 3])
+      copy.set("S", 1, 3, 1, formula: "=SORT(A1:A2)", array: [3, 1]).set("S", 5, 28, 6, formula: "=SUM(A1:A2)")
+      again = File.join(dir, "again.xlsx")
+      expect(Lesath.read(Lesath.write(copy, again)).then { |last| [last.array_size("S", 1, 3), last.array_size("S", 5, 28)] }).to eq([[3, 1], nil])
+      expect(Lesath::Package.read(again)["xl/metadata.xml"]).to eq(parts["xl/metadata.xml"])
+      expect { Lesath.write(book, File.join(dir, "arrays.ods")) }.to raise_error(Lesath::UnsupportedFeature)
+    end
+    [[0, 1], [1, Lesath::Workbook::MAX_COLUMNS], [1.5, 1], 2, [1]].each { |size| expect { book.set("S", 1, 3, 1, formula: "=B1", array: size) }.to raise_error(Lesath::Error, /array/) }
+    expect { book.set("S", 1, 3, 1, array: [1, 1]) }.to raise_error(Lesath::Error, /formula/)
+    expect(book.cell("S", 1, 3).formula).to eq("=SORT(A1:A2)")
+  end
+
+  it "defines names for the workbook and for one sheet" do
+    book = Lesath::Workbook.new.add_sheet("S").add_sheet("T")
+    expect(book.defined_names).to eq({})
+    book.define_name("Rate", "=S!$A$1").define_name("Twice", "=LAMBDA(x,x*2)").define_name("_xlnm.Print_Area", "=T!$A$1:$B$2", sheet: "T").define_name("rate", "=S!$A$2").define_name("Gone", "=1").define_name("gone", nil)
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "names.xlsx")
+      copy = Lesath.read(Lesath.write(book, path))
+      expect([copy.defined_names, copy.defined_names("S"), copy.defined_names("T")]).to eq([{ "Twice" => "=LAMBDA(x,x*2)", "rate" => "=S!$A$2" }, {}, { "_xlnm.Print_Area" => "=T!$A$1:$B$2" }])
+      expect(Lesath::Package.read(path)["xl/workbook.xml"]).to include("</sheets><definedNames><definedName name='Twice'>_xlfn.LAMBDA(_xlpm.x,_xlpm.x*2)</definedName>", "<definedName name='_xlnm.Print_Area' localSheetId='1'>", "</definedNames><calcPr ")
+      %w[Twice rate].each { |name| copy.define_name(name, nil) }
+      copy.define_name("_xlnm.Print_Area", nil, sheet: "T")
+      Lesath.write(copy, again = File.join(dir, "again.xlsx"))
+      expect(Lesath::Package.read(again)["xl/workbook.xml"]).not_to include("definedName")
+    end
+    ["", "1a", "a b", "A1", "TAX2024", "xfd1", "R1C1", "c", "x" * 256].each { |name| expect { book.define_name(name, "=1") }.to raise_error(Lesath::Error, /name/), name }
+    %w[XFE1 RATE1 R1C1x été _a].each { |name| book.define_name(name, "=1") }
+    ["1", "=", 1].each { |formula| expect { book.define_name("ok", formula) }.to raise_error(Lesath::Error, /formula/) }
+    expect { book.define_name("ok", "=1", sheet: "U") }.to raise_error(Lesath::Error, /unknown sheet/)
+  end
+
   it "writes newer functions with the prefix that Excel needs" do
     formulas = {
       '=XLOOKUP(A1,B:B,C:C)+sum(ifs(A1>1,2))' => '=_xlfn.XLOOKUP(A1,B:B,C:C)+sum(_xlfn.IFS(A1>1,2))',
@@ -487,6 +529,12 @@ RSpec.describe Lesath do
       expect(styles).to include("<xf numFmtId='14' applyNumberFormat='1'/>")
     end
 
+    it "adds a name next to the ones that a file has" do
+      written, book = saved(parts) { |edited| edited.define_name("tax", "=Data!$B$3", sheet: "Notes") }
+      expect([book.defined_names, book.defined_names("Notes")]).to eq([{ "rate" => "=Data!$B$2" }, { "tax" => "=Data!$B$3" }])
+      expect(written["xl/workbook.xml"]).to include("<definedNames><definedName name='rate'>Data!$B$2</definedName><definedName name='tax' localSheetId='1'>Data!$B$3</definedName></definedNames><calcPr calcId='191029' fullCalcOnLoad='1'/><extLst>", "<x15:thing/>")
+    end
+
     it "sets the width of one column out of a range" do
       wide = parts.merge("xl/worksheets/sheet1.xml" => parts["xl/worksheets/sheet1.xml"].sub('min="1" max="1"', 'min="2" max="5" style="1"'))
       written, = saved(wide) { |book| book.set_column_width("Data", 3, 12).set_column_width("Data", 9, 30.5).set_column_width("Data", 1, 8).set_column_width("Data", 3, 14).set_column_width("Notes", 2, 20) }
@@ -591,8 +639,18 @@ RSpec.describe Lesath do
         expect(written["xl/worksheets/sheet1.xml"]).to include("<c r='A7'><f>SUM(B1:B2)</f><v>5</v></c>")
       end
 
+      it "tells their size and changes it with the results" do
+        written, book = saved(array_parts) do |edited|
+          expect([[7, 1], [7, 2], [8, 1], [2, 3]].map { |row, column| edited.array_size("Data", row, column) }).to eq([[2, 1], [1, 1], nil, nil])
+          edited.set("Data", 7, 1, 5, formula: "=SORT(B1:B2)", array: [3, 1]).set("Data", 7, 2, "x", formula: "=A1&B1:B2", array: [2, 1]).set("Data", 7, 3, 1, formula: "=B1:B2", array: [2, 1])
+        end
+        expect(written["xl/worksheets/sheet1.xml"]).to include("<c r='A7' cm='1'><f t='array' ref='A7:A9'>", "<c r='B7' t='str'><f t='array' ref='B7:B8'>", "<c r='C7' cm='1'><f t='array' ref='C7:C8'>")
+        expect(written["xl/metadata.xml"]).to eq(metadata)
+        expect(book.array_size("Data", 7, 1)).to eq([3, 1])
+      end
+
       it "rejects broken ones" do
-        { 'cm="1"' => 'cm="2"', 'ref="A7:A8"' => 'ref="A8:A9"', ' ref="B7"' => "", 't="array" ref="A7:A8"' => "" }.each do |from, to|
+        { 'ref="A7:A8"' => 'ref="A7:A6"', 'cm="1"' => 'cm="2"', 'ref="A7:A8"' => 'ref="A8:A9"', ' ref="B7"' => "", 't="array" ref="A7:A8"' => "" }.each do |from, to|
           broken = array_parts.merge("xl/worksheets/sheet1.xml" => array_parts["xl/worksheets/sheet1.xml"].sub(from, to))
           expect { open_parts(broken) { nil } }.to raise_error(Lesath::Error), from
         end

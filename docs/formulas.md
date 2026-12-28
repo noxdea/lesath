@@ -47,8 +47,35 @@ writing would not give the same text again.
 
 An array formula from a file, such as a `=SORT(A1:A9)` that spills, keeps the
 range that it fills until you change the formula. The other cells of the range
-hold plain values. Lesath cannot create an array formula: a new formula is
-written as one that gives a single value.
+hold plain values.
+
+A new formula is written as one that gives a single value. For a formula that
+fills several cells, or that calculates with whole ranges, pass the number of
+rows and columns of its results as `array:`, and set the values of the other cells:
+
+```ruby
+book.set("Sales", 1, 3, 8.0, formula: "=SORT(A1:A2)", array: [2, 1])
+book.set("Sales", 2, 3, 12.5)
+book.array_size("Sales", 1, 3) # => [2, 1]
+```
+
+`array_size` returns `nil` for cells without an array formula. Lesath does not
+check whether the ranges of two array formulas overlap.
+
+## Defined names
+
+`defined_names` returns the names of an XLSX workbook with their formulas, and
+`define_name` adds, replaces, or, with `nil`, removes one:
+
+```ruby
+book.define_name("Prices", "=Sales!$A$1:$A$2")
+book.defined_names # => {"Prices" => "=Sales!$A$1:$A$2"}
+book.define_name("Prices", nil)
+```
+
+Pass a sheet for the names that belong to it: `defined_names("Sales")` and
+`define_name(name, formula, sheet: "Sales")`. Excel keeps the print area of a sheet
+as `_xlnm.Print_Area`.
 
 ## ODS formulas
 

@@ -178,7 +178,7 @@ module Lesath
 
     # The DTD check reads bytes, so a UTF-16 part has to be converted before it.
     def self.utf8(bytes)
-      return bytes unless bytes.start_with?("\xFF\xFE".b, "\xFE\xFF".b)
+      return bytes unless bytes.b.start_with?("\xFF\xFE".b, "\xFE\xFF".b)
 
       bytes.dup.force_encoding(Encoding::UTF_16).encode(Encoding::UTF_8).sub(/\A(<\?xml[^>]*?)\s+encoding\s*=\s*(["'])[^"']*\2/, '\1')
     end

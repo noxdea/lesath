@@ -40,7 +40,8 @@ An XLSX workbook that you read, edit, and write keeps:
 - strings with several fonts and phonetic guides, until their value changes
 - hyperlinks, defined names, hidden sheets, and document properties
 
-Lesath can set [number formats and column widths](usage.html#dates-and-number-formats).
+Lesath can set [number formats and column widths](usage.html#dates-and-number-formats)
+and [defined names](formulas.html#defined-names).
 It does not interpret the rest of this content, writes it back unchanged, and does
 not adjust it, so a filter or a merged cell still covers the same cells after an
 edit. A formatted workbook cannot be written to ODS.

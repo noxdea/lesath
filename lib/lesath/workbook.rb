@@ -28,6 +28,8 @@ module Lesath
     EPOCH = Date.new(1899, 12, 30)
     EPOCH_1904 = Date.new(1904, 1, 1)
     LAST_DAY = 2_958_465 # 9999-12-31
+    NAME = /\A[\p{L}_\\][\p{L}\p{N}_.\\?]{0,254}\z/
+    R1C1 = /\A(?:R\d*)?(?:C\d*)?\z/i
     INVALID_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/
 
     attr_reader :source_format
@@ -58,7 +60,8 @@ module Lesath
 
     # A Date or Time becomes the number that spreadsheets store for it. The format is a number
     # format code, such as "0.00%"; without one, a cell keeps its own, and a date gets a date format.
-    def set(sheet, row, column, value = nil, formula: nil, format: nil)
+    # The array is the number of rows and columns that the results of the formula fill, starting at the cell.
+    def set(sheet, row, column, value = nil, formula: nil, format: nil, array: nil)
       cells = @sheets.fetch(sheet) { raise Error, "unknown sheet: #{sheet}" }
       raise Error, "cell coordinates out of range" unless row.is_a?(Integer) && row.between?(1, MAX_ROWS) && column.is_a?(Integer) && column.between?(1, MAX_COLUMNS)
       if value.is_a?(Date) || value.is_a?(Time)
@@ -70,12 +73,18 @@ module Lesath
       raise Error, "invalid formula" if formula && (!formula.is_a?(String) || formula.empty?)
       value = xml_text(value) if value.is_a?(String)
       formula = xml_text(formula) if formula
+      if array
+        rows, columns = array
+        raise Error, "an array needs a formula" unless formula
+        raise Error, "invalid array size" unless [rows, columns].all?(Integer) && rows.positive? && columns.positive? && row + rows - 1 <= MAX_ROWS && column + columns - 1 <= MAX_COLUMNS
+      end
       raise Error, "cell text exceeds 32767 UTF-16 units" if value.is_a?(String) && value.length > MAX_TEXT / 2 && value.encode("UTF-16LE").bytesize / 2 > MAX_TEXT
       raise Error, "too many cells" if !cells.key?([row, column]) && cell_count >= MAX_CELLS
       if format
         raise Error, "invalid number format" unless format.is_a?(String) && format.length.between?(1, 255)
         (self.source ||= XLSX::Source.blank).format(sheet, row, column, xml_text(format))
       end
+      XLSX.resize_array((self.source ||= XLSX::Source.blank).layouts[sheet] ||= XLSX::Layout.blank, formula, row, column, rows, columns) if array
 
       value.nil? && formula.nil? ? cells.delete([row, column]) : cells[[row, column]] = Cell.new(value:, formula:)
       self
@@ -88,6 +97,32 @@ module Lesath
       raise Error, "invalid column width" unless width.is_a?(Numeric) && width.real? && width >= 0 && width <= 255
 
       XLSX.resize_column((self.source ||= XLSX::Source.blank).layouts[sheet] ||= XLSX::Layout.blank, column, width)
+      self
+    end
+
+    # The number of rows and columns that an array formula fills. Nil for other cells.
+    def array_size(sheet, row, column)
+      formula = cell(sheet, row, column)&.formula
+      shown, range = source&.layout(sheet)&.arrays&.[]([row, column]) if formula
+      XLSX.array_size(range) if range && shown == formula
+    end
+
+    # Formulas by the name they are defined with, such as "=Sales!$A$1:$A$9". Names can
+    # belong to the workbook or to one sheet, which is where Excel keeps its print area.
+    def defined_names(sheet = nil)
+      index = sheet_index(sheet)
+      source ? XLSX.defined_names(source, index).freeze : {}.freeze
+    end
+
+    # A nil formula removes the name.
+    def define_name(name, formula, sheet: nil)
+      index = sheet_index(sheet)
+      name = xml_text(name.to_s)
+      letters = name[/\A([A-Z]{1,3})\d{1,7}\z/i, 1]
+      raise Error, "invalid defined name: #{name}" if !name.match?(NAME) || name.match?(R1C1) || (letters && XLSX.column_number(letters.upcase) <= MAX_COLUMNS)
+      raise Error, "invalid formula" unless formula.nil? || (formula.is_a?(String) && formula.start_with?("=") && formula.length.between?(2, XLSX::MAX_FORMULA))
+
+      XLSX.define_name(self.source ||= XLSX::Source.blank, name, formula && xml_text(formula), index)
       self
     end
 
@@ -128,6 +163,10 @@ module Lesath
     def cell_count = @sheets.values.sum(&:size)
 
     private
+
+    def sheet_index(sheet)
+      sheet && (@sheets.keys.index(sheet) or raise Error, "unknown sheet: #{sheet}")
+    end
 
     def serial(value)
       days = Date.new(value.year, value.month, value.day) - (date1904? ? EPOCH_1904 : EPOCH)
