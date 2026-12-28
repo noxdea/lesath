@@ -341,7 +341,7 @@ RSpec.describe Lesath do
       path = File.join(dir, "book.ods")
       Lesath.write(workbook, path)
       File.binwrite(path, File.binread(path).sub("application/vnd.oasis", "application/vnd.oasys"))
-      expect { Lesath.read(path) }.to raise_error(Lesath::InvalidPackage, /corrupt/)
+      expect { Lesath.read(path) }.to raise_error(Lesath::InvalidPackage, /corrupt|CRC/) # RubyZip checks it from 3.10 on
     end
   end
 
